@@ -211,7 +211,8 @@ GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")), "runner": "Judge0" if os.getenv("JUDGE0_URL") else "Docker"}
+    runner_name = "Vercel Sandbox" if os.getenv("PROOFLOOP_RUNNER_URL") else "Judge0" if os.getenv("JUDGE0_URL") else "Docker"
+    return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")), "runner": runner_name}
 
 @app.get("/v1/challenges")
 def challenges():

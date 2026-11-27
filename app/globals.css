@@ -209,7 +209,7 @@ pre,
 .register-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 0.42fr);
-  align-items: start;
+  align-items: flex-start;
   column-gap: 20px;
 }
 .register-layout > * {
@@ -535,7 +535,7 @@ textarea {
       225px,
       1fr
     );
-  align-items: start;
+  align-items: flex-start;
   border: 1px solid var(--rule);
   background: var(--white);
 }
@@ -585,7 +585,7 @@ textarea {
 }
 .muted-note {
   margin-top: 8px;
-  align-items: start;
+  align-items: flex-start;
 }
 .test-list,
 .history-list {
@@ -831,7 +831,7 @@ textarea {
 .hint {
   margin-top: 8px;
   display: flex;
-  align-items: start;
+  align-items: flex-start;
   gap: 4px;
 }
 .warning-text {

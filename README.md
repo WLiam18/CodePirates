@@ -49,8 +49,8 @@ For CI-style verification using real Docker test execution, run `TEST_DOCKER=1 p
 
 ### Vercel Hobby demo
 
-The hosted demo deploys Next.js to Vercel and runs the Python API and isolated
-Docker jobs in a named Vercel Sandbox. The frontend authenticates its requests
+The hosted demo deploys Next.js to Vercel and runs the Python API in a named Vercel Sandbox. Each code test runs in a
+fresh Vercel Sandbox with networking disabled. The frontend authenticates its requests
 to the API with a server-only proxy credential. The Sandbox stores demo data
 and model assets on its snapshotted filesystem. Sandbox time, storage, and
 traffic are subject to the team's free-tier limits and users may see a startup

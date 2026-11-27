@@ -100,8 +100,27 @@ def judge_run(program, language):
     except (ValueError, KeyError, httpx.HTTPError) as exc:
         raise RunnerError("Judge0 rejected the run or is unavailable") from exc
 
+def sandbox_run(program, language):
+    try:
+        response = httpx.post(
+            os.environ["PROOFLOOP_RUNNER_URL"],
+            headers={"X-ProofLoop-Proxy": os.environ["PROOFLOOP_PROXY_TOKEN"]},
+            json={"program": program, "language": language},
+            timeout=45,
+        )
+        response.raise_for_status()
+        result = response.json()
+        return result["output"], result["error"]
+    except (ValueError, KeyError, httpx.HTTPError) as error:
+        raise RunnerError("Hosted runner is temporarily unavailable") from error
+
 def evaluate(code, adapter, cases, language):
-    execution = judge_run if os.getenv("JUDGE0_URL") else docker_run
+    if os.getenv("PROOFLOOP_RUNNER_URL"):
+        execution = sandbox_run
+    elif os.getenv("JUDGE0_URL"):
+        execution = judge_run
+    else:
+        execution = docker_run
     if execution is docker_run and not shutil.which("docker"):
         raise RunnerError("No isolated runner is configured. Set JUDGE0_URL or install Docker.")
     def run(case):

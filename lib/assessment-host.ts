@@ -39,6 +39,11 @@ async function ensureSandbox(release: string, token: string): Promise<Host> {
         PROOFLOOP_REPOSITORY: repository,
         PROOFLOOP_RELEASE: release,
         PROOFLOOP_PROXY_TOKEN: token,
+        PROOFLOOP_RUNNER_URL:
+          "https://" +
+          (process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+            "proofloop-assessments.vercel.app") +
+          "/api/runner",
         ADMIN_ACCESS_KEY: process.env.ADMIN_ACCESS_KEY || "",
         EVALUATOR_ACCESS_KEY: process.env.EVALUATOR_ACCESS_KEY || "",
         GROQ_API_KEY: process.env.GROQ_API_KEY || "",
