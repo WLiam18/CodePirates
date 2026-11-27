@@ -26,12 +26,7 @@ def tokenizer():
             return lambda value: len(encoder.encode(value, add_special_tokens=False).ids)
         except (ImportError, OSError, ValueError):
             pass
-    try:
-        import tiktoken
-        encoder = tiktoken.get_encoding("o200k_base")
-        return lambda value: len(encoder.encode_ordinary(value))
-    except Exception:
-        return None
+    return None
 
 def count(value):
     encoder = tokenizer()
@@ -84,7 +79,8 @@ def context(record, prompt, evidence):
     for turn in record["turns"][-RECENT_TURNS:]:
         previous = next((revision["code"] for revision in record["revisions"] if revision["id"] == turn.get("revision_id")), "")
         delta = "\n".join(difflib.unified_diff(previous.splitlines(), turn["code"].splitlines(), n=1, lineterm="")) if turn["code"] else ""
-        messages += [{"role": "user", "content": clip(turn["prompt"], 1100)},
+        recent = {"request": clip(turn["prompt"], 1100), "public_failure_evidence": turn.get("evidence", [])}
+        messages += [{"role": "user", "content": json.dumps(recent, ensure_ascii=False)},
                      {"role": "assistant", "content": json.dumps({"message": clip(turn["message"], 500), "proposed_diff": clip(delta, 850)}, ensure_ascii=False)}]
     messages.append(user)
     baseline = usage_count(full)

@@ -71,14 +71,22 @@ def session(key, access):
     record = store.get("sessions", key)
     if not record or record["synthetic"] or not hmac.compare_digest(record["access"], access or ""):
         raise HTTPException(404, "Candidate session could not be found.")
-    if record["stage"] in ("build", "debug") and time.time() >= record["deadline"] and not active_operation(record):
+    return expire(record)
+
+def expire(record):
+    if (record["stage"] in ("build", "debug") and time.time() >= record["deadline"]
+            and not active_operation(record)):
+        if "_revision" not in record:
+            record = lookup("sessions", record["id"])
+            return expire(record)
         record["stage"] = "expired"
+        record["operation"] = None
         if not record.get("graded_rubric"):
             record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
             record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
         event(record, "Session expired")
         if not store.save_session(record):
-            return session(key, access)
+            return expire(lookup("sessions", record["id"]))
     return record
 
 def active_operation(record):
@@ -382,24 +390,24 @@ def submit(key: str, final: bool = False, access: CandidateKey = None):
 @app.get("/v1/evaluation")
 def evaluation(key: AdminKey = None):
     role(key)
-    return [summary(row) for row in sorted(store.collection("sessions"), key=lambda row: row["started"], reverse=True)]
+    return [summary(expire(row)) for row in sorted(store.collection("sessions"), key=lambda row: row["started"], reverse=True)]
 
 @app.get("/v1/evaluation/export.xlsx")
 def download(key: AdminKey = None):
     role(key)
-    return Response(grading.export(store.collection("sessions")),
+    return Response(grading.export(expire(row) for row in store.collection("sessions")),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="proofloop-scorecards.xlsx"'})
 
 @app.get("/v1/evaluation/{session_id}")
 def review(session_id: str, key: AdminKey = None):
     role(key)
-    return view(lookup("sessions", session_id), evaluator=True)
+    return view(expire(lookup("sessions", session_id)), evaluator=True)
 
 @app.put("/v1/evaluation/{session_id}/note")
 def note(session_id: str, payload: Notes, key: AdminKey = None):
     role(key)
-    record = lookup("sessions", session_id)
+    record = expire(lookup("sessions", session_id))
     if active_operation(record):
         raise HTTPException(409, "The session is processing a request.")
     record["note"] = payload.note
@@ -410,7 +418,7 @@ def note(session_id: str, payload: Notes, key: AdminKey = None):
 @app.put("/v1/evaluation/{session_id}/rubric/{criterion_id}")
 def adjust_rubric(session_id: str, criterion_id: str, payload: Adjustment, key: AdminKey = None):
     role(key)
-    record = lookup("sessions", session_id)
+    record = expire(lookup("sessions", session_id))
     if active_operation(record) or record["stage"] not in ("complete", "expired"):
         raise HTTPException(409, "Wait until the assessment has ended.")
     row = next((item for item in record.get("graded_rubric", []) if item["id"] == criterion_id), None)
