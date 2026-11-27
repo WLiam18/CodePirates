@@ -1,0 +1,163 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { loader } from "@monaco-editor/react";
+import { Bot, Check, ChevronDown, CircleAlert, Clock3, Code2, FileCode2, GitBranch, LockKeyhole, Play, Send, ShieldCheck, Sparkles, Terminal, Zap } from "lucide-react";
+import { type Credentials, type Estimate, type Revision, type Session, type TestCase, type Turn, format, json, languageName, request, stageName, time } from "./types";
+import { ErrorBox, Modal, Pill, ScoreTiles, TokenCard } from "./ui";
+
+loader.config({ paths: { vs: "/monaco/vs" } });
+const Editor = dynamic(() => import("@monaco-editor/react").then(m => m.Editor), { ssr: false, loading: () => <div className="editor-loading">Loading editor…</div> });
+const DiffEditor = dynamic(() => import("@monaco-editor/react").then(m => m.DiffEditor), { ssr: false, loading: () => <div className="editor-loading">Loading changes…</div> });
+const instructions = "Describe the change you want, or attach a failing test for targeted help.";
+
+function TestRows({ rows, attach, selected }: { rows: TestCase[]; attach?: (id: string) => void; selected?: string }) {
+  return <div className="test-list">{rows.map(row => <details className="test" key={row.id}><summary><span className={row.passed === undefined ? "test-symbol" : row.passed ? "test-symbol pass" : "test-symbol fail"}>{row.passed === undefined ? <Terminal size={13}/> : row.passed ? <Check size={14}/> : <CircleAlert size={14}/>}</span>{row.name}<ChevronDown className="test-arrow" size={14}/></summary><div className="test-detail"><code>Input {json(row.args)}</code><code>Expected {json(row.expected)}</code>{row.passed !== undefined && <code>Actual {json(row.actual)}</code>}{row.error && <p>{row.error}</p>}{!row.passed && row.passed !== undefined && attach && <button className="btn secondary tiny" onClick={() => attach(row.id)}>{selected === row.id ? "Attached" : "Attach to prompt"}</button>}</div></details>)}</div>;
+}
+
+export function Workspace({ incoming, credentials, update, provider }: { incoming: Session; credentials: Credentials; update: (s: Session) => void; provider: () => void }) {
+  const [session, setSession] = useState(incoming);
+  const [code, setCode] = useState(incoming.code);
+  const [adapter, setAdapter] = useState(incoming.adapter);
+  const [file, setFile] = useState(incoming.stage === "debug" ? "adapter" : "solution");
+  const [leftTab, setLeftTab] = useState("Brief");
+  const [draft, setDraft] = useState("");
+  const [attached, setAttached] = useState("");
+  const [estimate, setEstimate] = useState<Estimate>();
+  const [proposal, setProposal] = useState<Turn>();
+  const [snapshot, setSnapshot] = useState<Revision>();
+  const [busy, setBusy] = useState("");
+  const [saved, setSaved] = useState("Saved");
+  const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const queue = useRef(Promise.resolve());
+  const chatBottom = useRef<HTMLDivElement>(null);
+  const sid = "/sessions/" + credentials.id;
+  const access = credentials.access;
+  const active = session.stage === "build" || session.stage === "debug";
+  const latest = session.published_runs.at(-1);
+  const seconds = Math.max(0, Math.ceil((session.deadline * 1000 - clock) / 1000));
+  const timer = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+
+  function receive(next: Session) {
+    if (next.stage !== session.stage && next.stage === "debug") setFile("adapter");
+    setSession(next); setCode(next.code); setAdapter(next.adapter); setSaved("Saved"); update(next);
+  }
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if ((!session.busy && seconds > 0) || !active || busy) return;
+    const id = window.setTimeout(() => request<Session>(sid, { access }).then(receive).catch(e => setError(e.message)), session.busy ? 2500 : 100);
+    return () => window.clearTimeout(id);
+  // The clock and server operation state drive polling.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.busy, seconds, active, busy, sid, access]);
+
+  useEffect(() => {
+    if (!active || busy || session.busy || seconds <= 0 || (session.code === code && session.adapter === adapter)) return;
+    const id = window.setTimeout(() => {
+      setSaved("Saving…");
+      queue.current = queue.current.catch(() => {}).then(async () => {
+        await request(sid + "/draft", { access, method: "PUT", data: { code, adapter } });
+        setSession(previous => ({ ...previous, code, adapter }));
+        setSaved("Saved");
+      }).catch(() => setSaved("Save pending"));
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [code, adapter, session.code, session.adapter, session.busy, busy, active, sid, access, seconds > 0]);
+
+  useEffect(() => {
+    if (!draft.trim() || session.stage !== "build") { setEstimate(undefined); return; }
+    const pending = window.setTimeout(() => {
+      request<Estimate>(sid + "/estimate", { access, method: "POST", data: { prompt: draft, evidence_id: attached || null } })
+        .then(setEstimate).catch(() => {});
+    }, 450);
+    return () => window.clearTimeout(pending);
+  }, [draft, attached, sid, access, session.stage]);
+
+  useEffect(() => {
+    if (!active) return;
+    function log(type: string) {
+      request(sid + "/integrity", { access, method: "POST", data: { type } }).catch(() => {});
+    }
+    const visibility = () => { if (document.hidden) log("Tab switched"); };
+    const paste = () => log("Paste detected");
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("paste", paste);
+    return () => { document.removeEventListener("visibilitychange", visibility); document.removeEventListener("paste", paste); };
+  }, [access, sid, active]);
+
+  useEffect(() => { chatBottom.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [session.turns.length]);
+
+  async function act(label: string, path: string, data?: unknown) {
+    if (busy || session.busy) return;
+    setError(""); setBusy(label);
+    try {
+      await queue.current;
+      if (code !== session.code || adapter !== session.adapter) {
+        await request(sid + "/draft", { access, method: "PUT", data: { code, adapter } });
+      }
+      const result = await request<Session>(sid + path, { access, method: "POST", data, groq: sessionStorage.getItem("proofloop-groq") || undefined });
+      receive(result);
+      if (path === "/prompt") { setDraft(""); setAttached(""); }
+      if (path.startsWith("/apply")) setProposal(undefined);
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally { setBusy(""); }
+  }
+
+  function send() {
+    if (draft.trim()) void act("Generating proposal…", "/prompt", { prompt: draft, evidence_id: attached || null, request_id: crypto.randomUUID() });
+  }
+
+  const disabled = !!busy || session.busy || !active || seconds === 0;
+  const ext = session.challenge.language === "javascript" ? "js" : "py";
+
+  return <div className="assessment">
+    <header className="assessment-heading"><div><div className="eyebrow">CANDIDATE WORKSPACE</div><h1>{session.challenge.title}</h1><p>{session.candidate} · {languageName(session.challenge.language)} · Challenge v{session.challenge.version}</p></div><div className="session-controls"><Pill tone={session.stage === "debug" ? "amber" : "green"}>{stageName(session.stage)}</Pill><div className={"timer " + (seconds < 120 && active ? "low" : "")}><Clock3 size={17}/>{active ? timer : "Ended"}</div></div></header>
+    <ErrorBox error={error}/>
+    {session.stage === "debug" && <div className="phase-banner"><GitBranch size={20}/><div><strong>A regression has been introduced.</strong><span>Inspect the failing case, repair the adapter, and submit your fix. The AI assistant is paused for this phase.</span></div></div>}
+    {!active && <div className="completion"><h2>{session.stage === "expired" ? "Time is up" : "Assessment submitted"}</h2><p>Current score <strong>{format(session.score.total)} / 100</strong></p><ScoreTiles score={session.score}/></div>}
+    <div className="workspace-grid">
+      <section className="panel left-panel">
+        <div className="panel-tabs">{["Brief", "History"].map(tab => <button key={tab} className={leftTab === tab ? "selected" : ""} onClick={() => setLeftTab(tab)}>{tab}</button>)}</div>
+        <div className="panel-content">{leftTab === "Brief" ? <>
+          <div className="eyebrow">PROBLEM STATEMENT</div><h2>{session.challenge.title}</h2><p>{session.challenge.description}</p>
+          <h3>Public tests</h3><TestRows rows={session.challenge.cases}/>
+          <div className="muted-note"><LockKeyhole size={14}/>{session.challenge.hidden_count} hidden tests run on submission.</div>
+        </> : <><h2>Revision history</h2><p>Select a saved revision to see its changes.</p><div className="history-list">{[...session.revisions].reverse().map(r => <button onClick={() => setSnapshot(r)} key={r.id}><GitBranch size={16}/><span>{r.source}<small>{r.id.slice(0, 7)} · {time(r.at)}</small></span></button>)}</div></>}</div>
+      </section>
+      <section className="panel code-panel">
+        <div className="panel-tabs editor-tabs"><button className={file === "solution" ? "selected" : ""} onClick={() => setFile("solution")}><FileCode2 size={15}/> solution.{ext}</button>{session.stage !== "build" && <button className={file === "adapter" ? "selected" : ""} onClick={() => setFile("adapter")}><FileCode2 size={15}/> adapter.{ext}</button>}<small>{saved}</small></div>
+        <Editor height="350px" theme="vs-dark" language={session.challenge.language} value={file === "adapter" ? adapter : code} onChange={value => (file === "adapter" ? setAdapter : setCode)(value || "")} options={{ readOnly: disabled, minimap: { enabled: false }, fontSize: 14, padding: { top: 15 }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: session.challenge.language === "python" ? 4 : 2, ariaLabel: "Assessment code editor" }}/>
+        <div className="editor-actions"><span><Terminal size={16}/> Test results</span><div><button className="btn secondary small" disabled={disabled} onClick={() => act("Running tests…", "/run")}><Play size={14}/> Run tests</button><button className="btn primary small" disabled={disabled} onClick={() => act("Evaluating submission…", "/submit")}>{session.stage === "debug" ? "Submit repair" : "Check submission"}</button></div></div>
+        <div className="results" aria-live="polite">{busy && <div className="running"><span className="spinner"/>{busy}</div>}{latest ? <><div className="test-summary"><Pill tone={latest.counts.passed === latest.counts.total ? "green" : "amber"}>{latest.counts.passed}/{latest.counts.total} passed</Pill><span>{latest.label} · {time(latest.at)}</span></div><TestRows rows={latest.cases} attach={session.stage === "build" ? setAttached : undefined} selected={attached}/></> : !busy && <p className="empty">Run the public tests to see feedback here.</p>}
+        {active && (session.build_counts.total > 0 || session.debug_counts.total > 0) && <button disabled={disabled} className="plain-link" onClick={() => setConfirm(true)}>Finish with the current submission</button>}</div>
+      </section>
+      <aside className="assistant-side">
+        <TokenCard used={session.used} budget={session.challenge.budget} turns={session.turns} hint={estimate?.hint} estimate={estimate?.context.compact} settings={provider}/>
+        <section className="panel assistant-panel"><div className="assistant-header"><span className="soft-icon"><Sparkles size={17}/></span><div><strong>AI assistant</strong><small>{session.model.replace("openai/", "")} · Groq</small></div></div>
+          <div className="chat-log" aria-live="polite">{session.turns.length ? session.turns.map(t => <div className="chat-turn" key={t.id}>
+            <div className="chat-user">{t.prompt}</div><div className="chat-message"><Bot size={16}/><p>{t.message}</p></div>
+            {t.code && <button className="btn secondary tiny" onClick={() => setProposal(t)}><Code2 size={14}/> Review proposal</button>}
+            <details className="receipt"><summary><Zap size={13}/>{format(t.usage.input + t.usage.output)} tokens · {format(t.context.saved)} estimated saved</summary><div>Full history: {format(t.context.full)} est.<br/>Sent context: {format(t.context.compact)} est.<br/>Provider: {format(t.usage.input)} in / {format(t.usage.output)} out<br/>Older turns folded: {t.context.folded}</div></details>
+          </div>) : <div className="assistant-empty"><Sparkles size={23}/><strong>What should we build?</strong><p>{instructions}</p></div>}<div ref={chatBottom}/></div>
+          {active && session.stage === "build" ? <div className="composer">
+            {attached && <button className="attachment" onClick={() => setAttached("")}>Attached: {latest?.cases.find(c => c.id === attached)?.name || attached} ×</button>}
+            <textarea aria-label="Message AI assistant" placeholder="Ask for a change or a test…" value={draft} maxLength={5000} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") send(); }}/>
+            <div><small>{estimate ? "~" + format(estimate.context.compact) + " input tokens" : "⌘ / Ctrl + Enter"}</small><button className="icon-btn send" aria-label="Send prompt" disabled={disabled || !draft.trim()} onClick={send}><Send size={16}/></button></div>
+          </div> : <div className="assistant-locked"><ShieldCheck size={15}/> {active ? "Independent debugging" : "Session ended"}</div>}
+        </section>
+      </aside>
+    </div>
+    {proposal && <Modal title="Review AI proposal" close={() => setProposal(undefined)}><p>{proposal.message}</p><DiffEditor height="350px" theme="vs-dark" language={session.challenge.language} original={code} modified={proposal.code} options={{ readOnly: true, renderSideBySide: false, minimap: { enabled: false } }}/><div className="modal-actions"><button className="btn secondary" onClick={() => setProposal(undefined)}>Close</button><button className="btn primary" disabled={disabled || session.stage !== "build"} onClick={() => act("Applying proposal…", "/apply/" + proposal.id)}>Apply proposal</button></div><ErrorBox error={error}/></Modal>}
+    {snapshot && <Modal title={snapshot.source + " · " + snapshot.id.slice(0, 7)} close={() => setSnapshot(undefined)}><p>{time(snapshot.at)} · Saved revision compared with the current file</p><DiffEditor height="350px" theme="vs-dark" language={session.challenge.language} original={file === "adapter" ? snapshot.adapter : snapshot.code} modified={file === "adapter" ? adapter : code} options={{ readOnly: true, renderSideBySide: false, minimap: { enabled: false } }}/></Modal>}
+    {confirm && <Modal title="Finish assessment?" close={() => setConfirm(false)}><p>The current revision will be evaluated and the session will end if the suite is incomplete. A full build pass starts the debug phase.</p><div className="modal-actions"><button className="btn secondary" onClick={() => setConfirm(false)}>Continue working</button><button className="btn primary" onClick={() => { setConfirm(false); act("Evaluating submission…", "/submit?final=true"); }}>Evaluate revision</button></div></Modal>}
+  </div>;
+}

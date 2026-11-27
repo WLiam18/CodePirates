@@ -1,0 +1,12 @@
+node_modules/
+.next/
+public/monaco/
+*.tsbuildinfo
+next-env.d.ts
+__pycache__/
+.pytest_cache/
+.venv
+.env
+.env.*
+!.env.example
+data/

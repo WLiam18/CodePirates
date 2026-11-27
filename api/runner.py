@@ -1,0 +1,121 @@
+import base64
+import concurrent.futures
+import json
+import os
+import shutil
+import select
+import subprocess
+import tempfile
+import textwrap
+import time
+import uuid
+from threading import BoundedSemaphore
+
+import httpx
+
+class RunnerError(Exception):
+    pass
+
+ADAPTER = "def postprocess(result):\n    return result\n"
+RUN_SLOTS = BoundedSemaphore(3)
+
+def files(source, args, language):
+    if language == "javascript":
+        return source + "\nconst result = postprocess(solve(...JSON.parse(" + json.dumps(json.dumps(args)) + ")));\nconsole.log(JSON.stringify(result));\n"
+    return source + "\nimport json as _pl_json\nprint(_pl_json.dumps(postprocess(solve(*_pl_json.loads(" + repr(json.dumps(args)) + "))), allow_nan=False))\n"
+
+def initial_adapter(language):
+    return "function postprocess(result) {\n  return result;\n}\n" if language == "javascript" else ADAPTER
+
+def mutated_adapter(challenge):
+    regression = challenge["regression"]
+    if challenge["language"] == "javascript":
+        return "function postprocess(result) {\n" + textwrap.indent(regression, "  ") + "\n}\n"
+    return "def postprocess(result):\n" + textwrap.indent(regression, "    ") + "\n"
+
+def docker_run(program, language):
+    image = os.getenv("RUNNER_JS_IMAGE", "node:22-alpine") if language == "javascript" else os.getenv("RUNNER_PY_IMAGE", "python:3.12-alpine")
+    argv = ["node", "-"] if language == "javascript" else ["python", "-I", "-B", "-"]
+    name = "proofloop-" + uuid.uuid4().hex
+    try:
+        with tempfile.TemporaryFile() as source:
+            source.write(program.encode())
+            source.seek(0)
+            with subprocess.Popen([
+                "docker", "run", "--pull=never", "--rm", "--name", name, "-i",
+                "--network", "none", "--user", "65534:65534", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges:true", "--read-only",
+                "--memory", "128m", "--memory-swap", "128m", "--pids-limit", "24", "--cpus", "0.5",
+                "--ulimit", "cpu=2:2", "--ulimit", "fsize=65536:65536", "--log-driver", "none",
+                image, *argv,
+            ], stdin=source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as run:
+                deadline = time.monotonic() + 8
+                data = bytearray()
+                while len(data) < 4097:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not select.select([run.stdout], [], [], left)[0]:
+                        return stop_container(run, name, "Time limit exceeded")
+                    chunk = os.read(run.stdout.fileno(), 4097 - len(data))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                if len(data) > 4096:
+                    return stop_container(run, name, "Output limit exceeded")
+                try:
+                    run.wait(timeout=max(0.05, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    return stop_container(run, name, "Time limit exceeded")
+                out = data.decode(errors="replace")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RunnerError("Docker runner is unavailable") from exc
+    if run.returncode == 125:
+        raise RunnerError("Docker runner is unavailable. Check the daemon and runner images.")
+    if run.returncode:
+        return "", out.strip()[-500:] or "Execution stopped"
+    return out, None
+
+def stop_container(process, name, message):
+    process.kill()
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=5, check=False)
+    return "", message
+
+def judge_run(program, language):
+    url = os.environ["JUDGE0_URL"].rstrip("/")
+    headers = {"X-Auth-Token": os.environ["JUDGE0_TOKEN"]} if os.getenv("JUDGE0_TOKEN") else {}
+    language_id = int(os.getenv("JUDGE0_JS_ID", "63") if language == "javascript" else os.getenv("JUDGE0_PY_ID", "71"))
+    try:
+        with httpx.Client(timeout=15) as client:
+            response = client.post(url + "/submissions", params={"base64_encoded": "true", "wait": "true"}, headers=headers,
+                                   json={"source_code": base64.b64encode(program.encode()).decode(), "language_id": language_id,
+                                         "cpu_time_limit": 2, "wall_time_limit": 5, "memory_limit": 128000,
+                                         "max_file_size": 64, "enable_network": False})
+            response.raise_for_status()
+            result = response.json()
+        status = result["status"]
+        if status["id"] in (1, 2, 13):
+            raise RunnerError("Judge0 could not complete execution")
+        def decoded(field):
+            return base64.b64decode(result.get(field) or "").decode(errors="replace")[:4097]
+        return (decoded("stdout"), None) if status["id"] == 3 else ("", decoded("stderr")[-500:] or status["description"])
+    except (ValueError, KeyError, httpx.HTTPError) as exc:
+        raise RunnerError("Judge0 rejected the run or is unavailable") from exc
+
+def evaluate(code, adapter, cases, language):
+    execution = judge_run if os.getenv("JUDGE0_URL") else docker_run
+    if execution is docker_run and not shutil.which("docker"):
+        raise RunnerError("No isolated runner is configured. Set JUDGE0_URL or install Docker.")
+    def run(case):
+        with RUN_SLOTS:
+            output, error = execution(files(code + "\n" + adapter, case["args"], language), language)
+        if len(output) > 4096:
+            output, error = "", "Output limit exceeded"
+        actual = None
+        if not error:
+            try:
+                actual = json.loads(output.strip().splitlines()[-1])
+            except (IndexError, ValueError):
+                error = "The function did not return a JSON-compatible value"
+        passed = not error and type(actual) is type(case["expected"]) and actual == case["expected"]
+        return {**case, "actual": actual, "passed": bool(passed), "error": error}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        return list(pool.map(run, cases))

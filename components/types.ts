@@ -1,0 +1,58 @@
+export type TestCase = {
+  id: string; name: string; args: unknown[]; expected: unknown;
+  hidden?: boolean; debug?: boolean; weight?: number; passed?: boolean; actual?: unknown; error?: string;
+};
+export type Criterion = { id: string; label: string; anchors: string[] };
+export type Challenge = {
+  id: string; title: string; description: string; language: string; minutes: number; budget: number;
+  version: number; published: boolean; cases: TestCase[]; hidden_count: number;
+  starter: string; reference: string; regression: string; rubric: Criterion[];
+};
+export type Evidence = { id: string; label: string; points: number; maximum: number; reason: string; evidence: string; source: string; review: boolean; confidence: number | null; turn_id?: string };
+export type Score = { quality: number; improvement: number; build: number; debug: number; total: number; laya: string; rubric: Evidence[] };
+export type Context = { full: number; compact: number; saved: number; folded: number };
+export type Turn = {
+  id: string; at: number; prompt: string; message: string; code: string; model: string; revision_id: string;
+  usage: { input: number; output: number; cached: number }; context: Context; evidence: TestCase[];
+};
+export type Revision = { id: string; at: number; code: string; adapter: string; source: string };
+export type SessionEvent = { type: string; at: number; revision_id?: string; turn_id?: string; run_id?: string };
+export type Counts = { passed: number; total: number };
+export type Run = { id: string; at: number; stage: string; label: string; cases: TestCase[]; counts: Counts; revision_id: string };
+export type Summary = {
+  id: string; candidate: string; challenge: Challenge; stage: string; deadline: number; started: number;
+  synthetic: boolean; score: Score; used: number; saved: number; turn_count: number;
+};
+export type Session = Summary & {
+  code: string; adapter: string; can_use_ai: boolean; model: string; busy: boolean;
+  turns: Turn[]; revisions: Revision[]; published_runs: Run[]; events: SessionEvent[];
+  checkpoints: { build?: string; debug?: string }; build_counts: Counts; debug_counts: Counts;
+  build_results?: TestCase[]; debug_results?: TestCase[]; note?: string;
+};
+export type Credentials = { id: string; access: string };
+export type Estimate = { context: Context; hint: string };
+
+export const format = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+export const time = (value: number) => new Date(value * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export const json = (value: unknown) => value === undefined ? "—" : JSON.stringify(value);
+export const stageName = (stage: string) => ({ build: "Build phase", debug: "Debug phase", complete: "Completed", expired: "Expired" }[stage] ?? stage);
+export const languageName = (language: string) => language === "javascript" ? "JavaScript" : "Python";
+
+export async function request<T>(path: string, options?: { method?: string; data?: unknown; access?: string; workspace?: string; groq?: string }) {
+  const headers = new Headers();
+  if (options?.access) headers.set("X-Session-Key", options.access);
+  if (options?.workspace) headers.set("X-Workspace-Key", options.workspace);
+  if (options?.groq) headers.set("X-Groq-Key", options.groq);
+  if (options?.data !== undefined) headers.set("Content-Type", "application/json");
+  const response = await fetch("/api/v1" + path, {
+    method: options?.method, headers,
+    body: options?.data === undefined ? undefined : JSON.stringify(options.data),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.detail;
+    throw new Error(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((item) => item.msg).join(". ") : "The request could not be completed.");
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}

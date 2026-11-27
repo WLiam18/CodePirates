@@ -1,0 +1,147 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { BarChart3, CheckCircle2, ClipboardCopy, Code2, Download, FlaskConical, GitBranch, KeyRound, ListChecks, LockKeyhole, Plus, Save, Settings2, Zap } from "lucide-react";
+import { type Challenge, type Evidence, type Session, type Summary, format, languageName, request, stageName, time } from "./types";
+import { ErrorBox, Modal, Pill, ScoreTiles } from "./ui";
+
+export function RoleGate({ role, login }: { role: string; login: (key: string) => Promise<void> }) {
+  const [key, setKey] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <div className="gate"><span className="soft-icon"><LockKeyhole size={22}/></span><h1>{role} access</h1><p>Enter the workspace access key to continue.</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); try { await login(key); } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); } }}>
+    <label>Access key<input type="password" autoComplete="current-password" required value={key} onChange={e => setKey(e.target.value)}/></label><ErrorBox error={error}/><button className="btn primary" disabled={busy}><KeyRound size={16}/>{busy ? "Checking…" : "Unlock workspace"}</button>
+  </form></div>;
+}
+
+type EditorState = { challenge: Challenge; cases: string; rubric: string; newId: boolean };
+function edit(value: Challenge, newId = false): EditorState {
+  return { challenge: value, cases: JSON.stringify(value.cases, null, 2), rubric: JSON.stringify(value.rubric, null, 2), newId };
+}
+
+export function Admin({ workspace, initial, changed }: { workspace: string; initial: Challenge[]; changed: () => void }) {
+  const [records, setRecords] = useState(initial);
+  const [selected, setSelected] = useState<EditorState | undefined>(initial.length ? edit(initial[0]) : undefined);
+  const [tab, setTab] = useState("Settings");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const item = selected?.challenge;
+  function patch(field: keyof Challenge, value: unknown) {
+    setSelected(previous => previous && ({ ...previous, challenge: { ...previous.challenge, [field]: value } }));
+  }
+  function choose(record: EditorState) { setSelected(record); setTab("Settings"); setError(""); setNotice(""); }
+  function create() {
+    const template = records[0];
+    if (!template) return;
+    choose(edit({ ...template, id: "", title: "", description: "", published: false, version: 1 }, true));
+  }
+  async function persist(published: boolean) {
+    if (!item || !selected) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const payload = { ...item, published, cases: JSON.parse(selected.cases), rubric: JSON.parse(selected.rubric) };
+      const result = await request<Challenge>("/admin/challenges/" + encodeURIComponent(item.id), { method: "PUT", data: payload, workspace });
+      setRecords(previous => previous.some(r => r.id === result.id) ? previous.map(r => r.id === result.id ? result : r) : [...previous, result]);
+      setSelected(edit(result)); setNotice(published ? "Published · version " + result.version : "Draft saved");
+      changed();
+    } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
+  }
+  return <><div className="page-heading headings-row"><div><div className="eyebrow">ADMINISTRATION</div><h1>Challenges</h1><p>Configure, validate, and launch timed assessments.</p></div><button className="btn primary" onClick={create}><Plus size={17}/> New challenge</button></div>
+    <div className="manage-grid"><aside className="panel manage-side"><span className="eyebrow">CHALLENGE LIBRARY</span>{records.map(record => <button key={record.id} className={item?.id === record.id ? "manage-active" : ""} onClick={() => choose(edit(record))}><Code2 size={17}/><span>{record.title}<small>{record.published ? "Published" : "Draft"} · {languageName(record.language)}</small></span></button>)}</aside>
+    {item && selected && <section className="panel configure"><div className="management-head"><div><h2>{item.title || "New challenge"}</h2><p>Published versions remain fixed for candidates who have already started.</p></div><Pill tone={item.published ? "green" : ""}>{item.published ? "Published" : "Draft"}</Pill></div>
+    <div className="panel-tabs">{[{ text: "Settings", icon: Settings2 }, { text: "Test cases", icon: FlaskConical }, { text: "Rubric", icon: ListChecks }].map(({ text, icon: Icon }) => <button key={text} className={tab === text ? "selected" : ""} onClick={() => setTab(text)}><Icon size={15}/>{text}</button>)}</div>
+    <div className="form-content">
+      {tab === "Settings" && <div className="form-grid">
+        <label>Challenge title<input value={item.title} onChange={e => patch("title", e.target.value)} maxLength={90}/></label>
+        <label>Challenge ID<input value={item.id} readOnly={!selected.newId} onChange={e => patch("id", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}/></label>
+        <label className="full">Problem statement<textarea rows={4} value={item.description} onChange={e => patch("description", e.target.value)}/></label>
+        <label>Language<select value={item.language} onChange={e => patch("language", e.target.value)}><option value="python">Python</option><option value="javascript">JavaScript</option></select></label>
+        <label>Time limit (minutes)<input type="number" min={1} max={180} value={item.minutes} onChange={e => patch("minutes", Number(e.target.value))}/></label>
+        <label>Token budget<input type="number" min={500} max={100000} value={item.budget} onChange={e => patch("budget", Number(e.target.value))}/></label>
+        <label className="full">Starter code<textarea className="mono" rows={5} value={item.starter} onChange={e => patch("starter", e.target.value)} spellCheck={false}/></label>
+      </div>}
+      {tab === "Test cases" && <div className="form-grid"><label className="full">Public and hidden cases (JSON)<textarea className="mono" rows={13} value={selected.cases} onChange={e => setSelected({ ...selected, cases: e.target.value })} spellCheck={false}/></label>
+        <label className="full">Reference solution<textarea className="mono" rows={6} value={item.reference} onChange={e => patch("reference", e.target.value)} spellCheck={false}/></label>
+        <label className="full">Injected postprocess function body<textarea className="mono" rows={5} value={item.regression} onChange={e => patch("regression", e.target.value)} spellCheck={false}/></label>
+      </div>}
+      {tab === "Rubric" && <div className="form-grid"><label className="full">Rubric anchors (JSON)<textarea className="mono" rows={17} value={selected.rubric} onChange={e => setSelected({ ...selected, rubric: e.target.value })} spellCheck={false}/></label><p className="full">Each criterion has an absent, partial, and complete anchor. Category weights are 40, 10, 30, and 20.</p></div>}
+      <ErrorBox error={error}/>{notice && <div className="success"><CheckCircle2 size={16}/>{notice}</div>}
+    </div>
+    <div className="management-actions">{item.published && <button className="btn secondary small" onClick={async () => { try { await navigator.clipboard.writeText(location.origin + "/?challenge=" + item.id); setNotice("Candidate link copied"); } catch { setError("Clipboard unavailable. Candidate link: " + location.origin + "/?challenge=" + item.id); } }}><ClipboardCopy size={15}/> Copy candidate link</button>}<div><button disabled={busy} className="btn secondary small" onClick={() => persist(false)}><Save size={15}/>{item.published ? "Unpublish" : "Save draft"}</button><button disabled={busy} className="btn primary small" onClick={() => persist(true)}>{busy ? "Saving…" : item.published ? "Publish update" : "Validate and publish"}</button></div></div>
+    </section>}</div></>;
+}
+
+export function Evaluate({ workspace, initial }: { workspace: string; initial: Summary[] }) {
+  const [records, setRecords] = useState(initial);
+  const [detail, setDetail] = useState<Session>();
+  const [note, setNote] = useState("");
+  const [editSaved, setEditSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState("All sessions");
+  const [adjustment, setAdjustment] = useState<Evidence>();
+  const [level, setLevel] = useState(0);
+  const [reason, setReason] = useState("");
+  const selected = records.filter(r => filter === "All sessions" || (filter === "Synthetic" ? r.synthetic : !r.synthetic));
+  const complete = selected.filter(r => r.stage === "complete" || r.stage === "expired");
+  const average = complete.length ? complete.reduce((sum, r) => sum + r.score.total, 0) / complete.length : 0;
+  const usage = selected.length ? selected.reduce((sum, r) => sum + r.used, 0) / selected.length : 0;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => request<Summary[]>("/evaluation", { workspace }).then(setRecords).catch(() => {}), 12000);
+    return () => window.clearInterval(timer);
+  }, [workspace]);
+
+  async function load(id: string) {
+    setError("");
+    try { const data = await request<Session>("/evaluation/" + id, { workspace }); setDetail(data); setNote(data.note || ""); setEditSaved(false); }
+    catch (failure) { setError((failure as Error).message); }
+  }
+  async function download() {
+    setError("");
+    try {
+      const response = await fetch("/api/v1/evaluation/export.xlsx", { headers: { "X-Workspace-Key": workspace } });
+      if (!response.ok) throw new Error("Excel export failed.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = "proofloop-scorecards.xlsx"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { setError((failure as Error).message); }
+  }
+  async function saveNote() {
+    if (!detail) return;
+    try { await request("/evaluation/" + detail.id + "/note", { method: "PUT", workspace, data: { note } }); setEditSaved(true); }
+    catch (failure) { setError((failure as Error).message); }
+  }
+  async function adjust() {
+    if (!detail || !adjustment) return;
+    setError("");
+    try {
+      const updated = await request<Session>("/evaluation/" + detail.id + "/rubric/" + adjustment.id, { workspace, method: "PUT", data: { level, reason } });
+      setDetail(updated);
+      setRecords(previous => previous.map(row => row.id === updated.id ? { ...row, score: updated.score } : row));
+      setAdjustment(undefined);
+    } catch (failure) { setError((failure as Error).message); }
+  }
+  return <><div className="page-heading headings-row"><div><div className="eyebrow">EVALUATOR WORKSPACE</div><h1>{detail ? detail.candidate : "Assessment reviews"}</h1><p>{detail ? detail.challenge.title + " · " + stageName(detail.stage) : "Compare outcomes, token usage, and the evidence behind each score."}</p></div><div className="actions">{detail && <button className="btn secondary" onClick={() => setDetail(undefined)}>All scorecards</button>}<button className="btn primary" onClick={download}><Download size={16}/> Export Excel</button></div></div><ErrorBox error={error}/>
+  {detail ? <>
+    <div className="review-score"><div><span>Total score</span><strong>{format(detail.score.total)} <small>/ 100</small></strong></div><div><span>AI tokens used</span><strong>{format(detail.used)}</strong></div><div><span>Estimated input saved</span><strong>{format(detail.saved)}</strong></div><Pill tone={detail.synthetic ? "amber" : "green"}>{detail.synthetic ? "Synthetic" : "Live session"}</Pill></div>
+    <ScoreTiles score={detail.score}/>
+    <div className="review-grid"><section className="panel review-panel"><h2>Rubric evidence</h2><p>Evaluation source: {detail.score.laya}</p>{detail.score.rubric.map(row => <div className="rubric-row" key={row.id}><div><strong>{row.label}</strong><Pill tone={row.review ? "amber" : "green"}>{row.review ? "Review suggested" : row.source}</Pill></div><span>{format(row.points)} / {row.maximum} · {row.reason}</span>{row.evidence && <blockquote>{row.evidence}</blockquote>}{row.confidence !== null && <small>Laya confidence {Math.round(row.confidence * 100)}%</small>}{(detail.stage === "complete" || detail.stage === "expired") && <button className="plain-link rubric-adjust" onClick={() => { setLevel(Math.round(row.points / row.maximum * 2)); setReason(""); setError(""); setAdjustment(row); }}>Adjust rubric</button>}</div>)}
+    <label>Evaluator notes<textarea value={note} onChange={e => { setNote(e.target.value); setEditSaved(false); }} maxLength={3000} rows={4}/></label><button className="btn secondary small" onClick={saveNote}>{editSaved ? "Saved" : "Save note"}</button></section>
+    <section className="panel review-panel"><h2>Session timeline</h2>{[...detail.events].reverse().map((event, index) => {
+      const turn = detail.turns.find(t => t.id === event.turn_id);
+      const run = detail.published_runs.find(r => r.id === event.run_id);
+      const revision = detail.revisions.find(r => r.id === event.revision_id);
+      return <details className="event" key={index}><summary><GitBranch size={15}/><strong>{event.type}</strong><span>{time(event.at)}</span></summary>{revision && <div className="event-body"><small>Revision {revision.id.slice(0, 8)} · {revision.source}</small><pre>{revision.code}{revision.adapter ? "\n" + revision.adapter : ""}</pre></div>}{turn && <div className="event-body"><strong>Candidate prompt</strong><p>{turn.prompt}</p><p>{turn.message}</p><small>{format(turn.usage.input + turn.usage.output)} tokens · {format(turn.context.saved)} estimated saved</small></div>}{run && <div className="event-body">{run.counts.passed} / {run.counts.total} tests passed</div>}</details>;
+    })}
+    {(["build_results", "debug_results"] as const).map(key => detail[key]?.length ? <details className="event" key={key}><summary><FlaskConical size={15}/><strong>{key === "build_results" ? "Build test breakdown" : "Debug test breakdown"}</strong></summary>{detail[key].map(row => <div className="event-body" key={row.id}>{row.passed ? "✓" : "×"} {row.name}{row.hidden ? " · hidden" : ""}</div>)}</details> : null)}</section></div>
+  </> : <>
+    <div className="overview-stats"><div><span className="soft-icon"><ListChecks size={18}/></span><div><strong>{selected.length}</strong><small>Candidate sessions</small></div></div><div><span className="soft-icon"><BarChart3 size={18}/></span><div><strong>{format(average)}</strong><small>Average completed score</small></div></div><div><span className="soft-icon"><Zap size={18}/></span><div><strong>{format(usage)}</strong><small>Average AI tokens</small></div></div></div>
+    <section className="panel score-list"><div className="management-head"><div><h2>Candidate scorecards</h2><p>Select a session to inspect its evaluation.</p></div><select aria-label="Filter sessions" value={filter} onChange={e => setFilter(e.target.value)}><option>All sessions</option><option>Live sessions</option><option>Synthetic</option></select></div>
+    {selected.length ? <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Status</th><th>Score</th><th>AI tokens</th><th>Estimated saved</th></tr></thead><tbody>{selected.map(r => <tr key={r.id}><td><button className="candidate-link" onClick={() => load(r.id)}>{r.candidate}</button>{r.synthetic && <Pill>Synthetic</Pill>}<small>{r.challenge.title}</small></td><td><Pill tone={r.stage === "complete" ? "green" : ""}>{stageName(r.stage)}</Pill></td><td><strong>{format(r.score.total)}</strong> / 100</td><td><strong>{format(r.used)}</strong><small>of {format(r.challenge.budget)}</small></td><td>{format(r.saved)}</td></tr>)}</tbody></table></div> : <p className="empty">No sessions match this filter.</p>}</section>
+    {!!complete.length && <section className="panel comparison"><div className="management-head"><div><h2>Score and token usage</h2><p>Completed sessions on a shared scale.</p></div></div><div className="compare-grid">{complete.map(r => <div key={r.id}><button className="candidate-link" onClick={() => load(r.id)}>{r.candidate}</button><span title={format(r.score.total) + " points"}><i style={{width: r.score.total + "%"}}/></span><span title={format(r.used) + " tokens"}><i style={{width: Math.min(r.used / r.challenge.budget * 100, 100) + "%"}}/></span><small>{format(r.score.total)} pts · {format(r.used)} tokens</small></div>)}</div><p className="legend"><span/> Score <span/> Budget used</p></section>}
+  </>}
+  {adjustment && <Modal title={"Review " + adjustment.label.toLowerCase()} close={() => setAdjustment(undefined)}><form onSubmit={e => { e.preventDefault(); void adjust(); }}><label>Rubric level<select value={level} onChange={e => setLevel(Number(e.target.value))}><option value="0">Absent · 0 points</option><option value="1">Partial · {adjustment.maximum / 2} points</option><option value="2">Complete · {adjustment.maximum} points</option></select></label><label>Reason for the adjustment<textarea value={reason} onChange={e => setReason(e.target.value)} minLength={5} maxLength={500} required rows={3}/></label><ErrorBox error={error}/><div className="modal-actions"><button className="btn primary">Save adjustment</button></div></form></Modal>}
+  </>;
+}

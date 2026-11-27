@@ -1,0 +1,12 @@
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 HF_HOME=/opt/model-cache
+COPY requirements.txt requirements-laya.txt ./
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu \
+    && pip install --no-cache-dir -r requirements.txt -r requirements-laya.txt
+COPY api ./api
+RUN python -m api.preload
+ENV HF_HUB_OFFLINE=1
+RUN useradd --create-home --uid 10001 proofloop && chmod -R a+rX /opt/model-cache
+USER proofloop
+CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8765}"]

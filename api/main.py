@@ -1,0 +1,426 @@
+import contextlib
+import copy
+import hmac
+import os
+import secrets
+import time
+import uuid
+from typing import Annotated, Any, Literal
+
+from fastapi import FastAPI, Header, HTTPException, Response
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from . import grading, intelligence, runner, store
+from .catalog import COMMON_RUBRIC
+
+def identifier():
+    return uuid.uuid4().hex
+
+def event(record, label, **data):
+    record["events"].append({"type": label, "at": time.time(), **data})
+
+def revision(record, source):
+    item = {"id": identifier(), "code": record["code"], "adapter": record["adapter"], "source": source, "at": time.time()}
+    record["revisions"].append(item)
+    return item["id"]
+
+def initial(challenge, candidate, synthetic=False):
+    now = time.time()
+    record = {"id": identifier(), "access": secrets.token_urlsafe(32), "candidate": candidate,
+              "challenge": copy.deepcopy(challenge), "started": now, "deadline": now + challenge["minutes"] * 60,
+              "stage": "build", "synthetic": synthetic, "code": challenge["starter"],
+              "adapter": runner.initial_adapter(challenge["language"]), "events": [], "turns": [], "revisions": [],
+              "published_runs": [], "build_results": [], "debug_results": [], "compaction": {"through": 0, "decisions": [], "failures": {}},
+              "operation": None}
+    revision(record, "starter")
+    event(record, "Session started")
+    return record
+
+def packed_challenge(record):
+    public = ("id", "title", "description", "language", "minutes", "budget", "version", "published")
+    return {**{key: record[key] for key in public},
+            "cases": [{key: case[key] for key in ("id", "name", "args", "expected")} for case in record["cases"] if not case["hidden"]],
+            "hidden_count": sum(case["hidden"] for case in record["cases"])}
+
+def summary(record):
+    return {"id": record["id"], "candidate": record["candidate"], "challenge": packed_challenge(record["challenge"]),
+            "stage": record["stage"], "deadline": record["deadline"], "started": record["started"], "synthetic": record["synthetic"],
+            "score": grading.score(record), "used": grading.tokens(record),
+            "saved": sum(turn["context"]["saved"] for turn in record["turns"]),
+            "turn_count": len(record["turns"])}
+
+def view(record, evaluator=False):
+    fields = ("code", "adapter", "turns", "revisions", "published_runs", "events", "compaction")
+    result = {**summary(record), **{key: record[key] for key in fields},
+              "busy": bool(record["operation"] and record["operation"]["until"] > time.time()),
+              "can_use_ai": bool(os.getenv("GROQ_API_KEY")), "model": intelligence.MODEL,
+              "checkpoints": {name: record.get(name + "_revision") for name in ("build", "debug")},
+              "build_counts": counts(record["build_results"]), "debug_counts": counts(record["debug_results"])}
+    if evaluator:
+        result.update(build_results=record["build_results"], debug_results=record["debug_results"], note=record.get("note", ""))
+    return result
+
+def counts(results):
+    return {"passed": sum(row["passed"] for row in results), "total": len(results)}
+
+def save(record):
+    if not store.save_session(record):
+        raise HTTPException(409, "The session changed in another request. Refresh and retry.")
+
+def session(key, access):
+    record = store.get("sessions", key)
+    if not record or record["synthetic"] or not hmac.compare_digest(record["access"], access or ""):
+        raise HTTPException(404, "Candidate session could not be found.")
+    if record["stage"] in ("build", "debug") and time.time() >= record["deadline"] and not active_operation(record):
+        record["stage"] = "expired"
+        if not record.get("graded_rubric"):
+            record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
+            record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
+        event(record, "Session expired")
+        if not store.save_session(record):
+            return session(key, access)
+    return record
+
+def active_operation(record):
+    return record["operation"] and record["operation"]["until"] > time.time()
+
+def writable(record):
+    if record["stage"] in ("complete", "expired"):
+        raise HTTPException(409, "This session has ended.")
+    if active_operation(record):
+        raise HTTPException(409, "Another operation is in progress.")
+
+def lock(record, kind):
+    writable(record)
+    record["operation"] = {"id": identifier(), "kind": kind, "until": time.time() + 240}
+    save(record)
+
+def clear(record):
+    current = store.get("sessions", record["id"])
+    if current and current["operation"] and current["operation"]["id"] == record["operation"]["id"]:
+        current["operation"] = None
+        store.save_session(current)
+
+def lookup(table, key):
+    record = store.get(table, key)
+    if not record:
+        raise HTTPException(404, "Record not found")
+    return record
+
+def role(key, admin=False):
+    configured = [os.getenv("ADMIN_ACCESS_KEY")]
+    if not admin:
+        configured.append(os.getenv("EVALUATOR_ACCESS_KEY"))
+    if not any(value and hmac.compare_digest(value, key or "") for value in configured):
+        raise HTTPException(403, "An authorized workspace access key is required.")
+
+class Case(BaseModel):
+    id: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=100)
+    args: list[Any] = Field(max_length=20)
+    expected: Any
+    hidden: bool = False
+    debug: bool = True
+    weight: int = Field(default=1, ge=1, le=20)
+
+class Criterion(BaseModel):
+    id: str
+    label: str = Field(min_length=1, max_length=80)
+    anchors: list[Annotated[str, Field(min_length=1, max_length=250)]] = Field(min_length=3, max_length=3)
+
+class Challenge(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=55)
+    title: str = Field(min_length=1, max_length=90)
+    description: str = Field(min_length=10, max_length=5000)
+    language: Literal["python", "javascript"] = "python"
+    minutes: int = Field(ge=1, le=180)
+    budget: int = Field(ge=500, le=100000)
+    starter: str = Field(min_length=1, max_length=16000)
+    reference: str = Field(min_length=1, max_length=16000)
+    regression: str = Field(min_length=1, max_length=1000)
+    rubric: list[Criterion] = Field(min_length=6, max_length=6)
+    cases: list[Case] = Field(min_length=2, max_length=20)
+    published: bool = False
+
+    @model_validator(mode="after")
+    def validate_setup(self):
+        if [row.id for row in self.rubric] != [row["id"] for row in COMMON_RUBRIC]:
+            raise ValueError("Rubric criterion IDs and order must match the six scoring categories")
+        if len({case.id for case in self.cases}) != len(self.cases):
+            raise ValueError("Case IDs must be unique")
+        if all(case.hidden for case in self.cases) or not any(case.hidden for case in self.cases):
+            raise ValueError("Add at least one public and one hidden test")
+        if not any(case.debug and not case.hidden for case in self.cases):
+            raise ValueError("Add at least one public debugging case")
+        return self
+
+class Join(BaseModel):
+    candidate: str = Field(min_length=1, max_length=80)
+    @field_validator("candidate")
+    @classmethod
+    def strip_name(cls, value):
+        if not value.strip():
+            raise ValueError("Enter a candidate name")
+        return value.strip()
+
+class Draft(BaseModel):
+    code: str = Field(max_length=16000)
+    adapter: str = Field(default="", max_length=4000)
+
+class Prompt(BaseModel):
+    prompt: str = Field(min_length=1, max_length=5000)
+    evidence_id: str | None = Field(default=None, max_length=60)
+    request_id: str = Field(default="", max_length=64)
+
+class Integrity(BaseModel):
+    type: Literal["Tab switched", "Paste detected"]
+
+class Notes(BaseModel):
+    note: str = Field(max_length=3000)
+
+class Adjustment(BaseModel):
+    level: int = Field(ge=0, le=2)
+    reason: str = Field(min_length=5, max_length=500)
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    store.initialize()
+    yield
+
+app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
+CandidateKey = Annotated[str | None, Header(alias="X-Session-Key")]
+AdminKey = Annotated[str | None, Header(alias="X-Workspace-Key")]
+GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")), "runner": "Judge0" if os.getenv("JUDGE0_URL") else "Docker"}
+
+@app.get("/v1/challenges")
+def challenges():
+    return [packed_challenge(record) for record in store.collection("challenges") if record["published"]]
+
+@app.get("/v1/admin/challenges")
+def admin_index(key: AdminKey = None):
+    role(key, admin=True)
+    return store.collection("challenges")
+
+@app.put("/v1/admin/challenges/{slug}")
+def admin_save(slug: str, payload: Challenge, key: AdminKey = None):
+    role(key, admin=True)
+    if slug != payload.id:
+        raise HTTPException(422, "Challenge ID does not match this route")
+    previous = store.get("challenges", slug)
+    record = payload.model_dump()
+    record["version"] = previous["version"] + 1 if previous else 1
+    if record["published"] and (not previous or any(record[field] != previous[field] for field in ("reference", "regression", "language", "cases", "published"))):
+        try:
+            baseline = runner.evaluate(record["reference"], runner.initial_adapter(record["language"]), record["cases"], record["language"])
+            debug = runner.evaluate(record["reference"], runner.mutated_adapter(record), [row for row in record["cases"] if row["debug"]], record["language"])
+        except runner.RunnerError as error:
+            raise HTTPException(503, str(error)) from error
+        if not all(row["passed"] for row in baseline):
+            raise HTTPException(422, "Reference solution must pass every build test.")
+        if not any(not row["passed"] and not row["hidden"] and not row["error"] for row in debug):
+            raise HTTPException(422, "The mutation must produce a wrong result on a public debug test.")
+    store.write_challenge(record)
+    return record
+
+@app.post("/v1/challenges/{slug}/join", status_code=201)
+def join(slug: str, payload: Join):
+    record = lookup("challenges", slug)
+    if not record["published"]:
+        raise HTTPException(404, "Challenge is not published.")
+    instance = initial(record, payload.candidate)
+    store.create_session(instance)
+    return {"access": instance["access"], "session": view(instance)}
+
+@app.get("/v1/sessions/{key}")
+def read(key: str, access: CandidateKey = None):
+    return view(session(key, access))
+
+@app.put("/v1/sessions/{key}/draft")
+def draft(key: str, payload: Draft, access: CandidateKey = None):
+    record = session(key, access)
+    writable(record)
+    adapter = payload.adapter if record["stage"] == "debug" else record["adapter"]
+    if payload.code != record["code"] or adapter != record["adapter"]:
+        record.update(code=payload.code, adapter=adapter)
+        revision(record, "editor")
+        save(record)
+    return {"saved": True}
+
+@app.post("/v1/sessions/{key}/integrity", status_code=204)
+def integrity(key: str, payload: Integrity, access: CandidateKey = None):
+    record = session(key, access)
+    if len(record["events"]) < 500 and record["stage"] in ("build", "debug") and not active_operation(record):
+        event(record, payload.type)
+        save(record)
+    return Response(status_code=204)
+
+def public_results(rows):
+    return [row for row in rows if not row["hidden"]]
+
+def selected_evidence(record, evidence_id):
+    if not evidence_id:
+        return []
+    for run in reversed(record["published_runs"]):
+        for row in run["cases"]:
+            if row["id"] == evidence_id and not row["passed"]:
+                return [{key: row[key] for key in ("id", "name", "args", "expected", "actual", "error")}]
+    return []
+
+@app.post("/v1/sessions/{key}/estimate")
+def estimate(key: str, payload: Prompt, access: CandidateKey = None):
+    record = session(key, access)
+    _, receipt, _ = intelligence.context(record, payload.prompt, selected_evidence(record, payload.evidence_id))
+    return {"context": receipt, "hint": intelligence.prompt_hint(record, payload.prompt)}
+
+@app.post("/v1/sessions/{key}/prompt")
+def prompt(key: str, payload: Prompt, access: CandidateKey = None, groq_key: GroqKey = None):
+    record = session(key, access)
+    if payload.request_id and any(turn["request_id"] == payload.request_id for turn in record["turns"]):
+        return view(record)
+    if record["stage"] != "build":
+        raise HTTPException(409, "The AI assistant is available during the build stage.")
+    if not payload.prompt.strip():
+        raise HTTPException(422, "Enter a prompt.")
+    evidence = selected_evidence(record, payload.evidence_id)
+    messages, comparison, _ = intelligence.context(record, payload.prompt, evidence)
+    budget = record["challenge"]["budget"] - grading.tokens(record)
+    reserve = comparison["compact"] + max(32, comparison["compact"] // 10)
+    maximum = min(1400, budget - reserve)
+    if maximum < 128:
+        raise HTTPException(409, "The remaining budget is too small for this request. Shorten the prompt or continue in the editor.")
+    lock(record, "prompt")
+    try:
+        message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, maximum)
+    except intelligence.AIError as error:
+        clear(record)
+        raise HTTPException(502, str(error)) from error
+    turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,
+            "message": message, "code": code, "model": intelligence.MODEL, "usage": usage, "context": comparison,
+            "evidence": evidence, "revision_id": record["revisions"][-1]["id"]}
+    record["turns"].append(turn)
+    record["compaction"] = intelligence.distill(record)
+    record["operation"] = None
+    event(record, "AI response received", turn_id=turn["id"], revision_id=turn["revision_id"])
+    save(record)
+    return view(record)
+
+@app.post("/v1/sessions/{key}/apply/{turn_id}")
+def apply(key: str, turn_id: str, access: CandidateKey = None):
+    record = session(key, access)
+    writable(record)
+    turn = next((turn for turn in record["turns"] if turn["id"] == turn_id), None)
+    if record["stage"] != "build" or not turn or not turn["code"]:
+        raise HTTPException(409, "This proposal cannot be applied.")
+    record["code"] = turn["code"]
+    new_revision = revision(record, "AI proposal")
+    event(record, "Proposal applied", turn_id=turn_id, revision_id=new_revision)
+    save(record)
+    return view(record)
+
+def run_suite(record, cases, adapter=None):
+    try:
+        return runner.evaluate(record["code"], record["adapter"] if adapter is None else adapter, cases, record["challenge"]["language"])
+    except runner.RunnerError as error:
+        clear(record)
+        raise HTTPException(503, str(error)) from error
+
+def log_run(record, rows, label):
+    run = {"id": identifier(), "at": time.time(), "stage": record["stage"], "label": label, "cases": public_results(rows),
+           "counts": counts(rows), "revision_id": record["revisions"][-1]["id"]}
+    record["published_runs"].append(run)
+    event(record, label, run_id=run["id"], revision_id=run["revision_id"])
+
+@app.post("/v1/sessions/{key}/run")
+def run(key: str, access: CandidateKey = None):
+    record = session(key, access)
+    lock(record, "run")
+    suite = [row for row in record["challenge"]["cases"] if not row["hidden"] and (record["stage"] != "debug" or row["debug"])]
+    log_run(record, run_suite(record, suite), "Public tests run")
+    record["operation"] = None
+    save(record)
+    return view(record)
+
+@app.post("/v1/sessions/{key}/submit")
+def submit(key: str, final: bool = False, access: CandidateKey = None):
+    record = session(key, access)
+    lock(record, "submit")
+    cases = record["challenge"]["cases"]
+    if record["stage"] == "build":
+        results = run_suite(record, cases)
+        log_run(record, results, "Build submitted")
+        record["build_results"] = results
+        record["build_revision"] = record["revisions"][-1]["id"]
+        if all(row["passed"] for row in results):
+            adapter = runner.mutated_adapter(record["challenge"])
+            reproduction = run_suite(record, [row for row in cases if row["debug"] and not row["hidden"]], adapter)
+            record["adapter"] = adapter
+            record["stage"] = "debug"
+            new_revision = revision(record, "Injected regression")
+            event(record, "Regression injected", revision_id=new_revision)
+            log_run(record, reproduction, "Regression reproduced")
+        elif final:
+            record["stage"] = "complete"
+        if record["stage"] != "build":
+            record["graded_rubric"], record["laya_status"] = grading.rubric_score(record)
+    else:
+        results = run_suite(record, [row for row in cases if row["debug"]])
+        log_run(record, results, "Debug submitted")
+        record["debug_results"] = results
+        record["debug_revision"] = record["revisions"][-1]["id"]
+        if all(row["passed"] for row in results) or final:
+            record["stage"] = "complete"
+    if record["stage"] == "complete":
+        event(record, "Assessment completed")
+    record["operation"] = None
+    save(record)
+    return view(record)
+
+@app.get("/v1/evaluation")
+def evaluation(key: AdminKey = None):
+    role(key)
+    return [summary(row) for row in sorted(store.collection("sessions"), key=lambda row: row["started"], reverse=True)]
+
+@app.get("/v1/evaluation/export.xlsx")
+def download(key: AdminKey = None):
+    role(key)
+    return Response(grading.export(store.collection("sessions")),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="proofloop-scorecards.xlsx"'})
+
+@app.get("/v1/evaluation/{session_id}")
+def review(session_id: str, key: AdminKey = None):
+    role(key)
+    return view(lookup("sessions", session_id), evaluator=True)
+
+@app.put("/v1/evaluation/{session_id}/note")
+def note(session_id: str, payload: Notes, key: AdminKey = None):
+    role(key)
+    record = lookup("sessions", session_id)
+    if active_operation(record):
+        raise HTTPException(409, "The session is processing a request.")
+    record["note"] = payload.note
+    event(record, "Evaluator note saved")
+    save(record)
+    return {"saved": True}
+
+@app.put("/v1/evaluation/{session_id}/rubric/{criterion_id}")
+def adjust_rubric(session_id: str, criterion_id: str, payload: Adjustment, key: AdminKey = None):
+    role(key)
+    record = lookup("sessions", session_id)
+    if active_operation(record) or record["stage"] not in ("complete", "expired"):
+        raise HTTPException(409, "Wait until the assessment has ended.")
+    row = next((item for item in record.get("graded_rubric", []) if item["id"] == criterion_id), None)
+    if not row:
+        raise HTTPException(404, "Rubric criterion not found.")
+    previous = row["points"]
+    current = row["maximum"] * payload.level / 2
+    if "original" not in row:
+        row["original"] = {field: row[field] for field in ("points", "source", "reason")}
+    row.update(points=current, source="Evaluator", reason=payload.reason, review=False)
+    event(record, "Rubric adjusted", criterion=criterion_id, previous=previous, score=current, reason=payload.reason)
+    save(record)
+    return view(record, evaluator=True)
