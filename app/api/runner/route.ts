@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
   }
 
   let sandbox: Sandbox | undefined;
+  let stage = "create";
   try {
     sandbox = await Sandbox.create({
       persistent: false,
@@ -48,6 +49,7 @@ export async function POST(request: NextRequest) {
       timeout: 25_000,
       resources: { vcpus: 1 },
     });
+    stage = "write";
     const file = data.language === "python" ? "solution.py" : "solution.js";
     await sandbox.writeFiles([
       { path: file, content: Buffer.from(data.program) },
@@ -56,11 +58,13 @@ export async function POST(request: NextRequest) {
       data.language === "python"
         ? ["python3", "-I", "-B", file]
         : ["node", "--max-old-space-size=96", file];
+    stage = "execution";
     const result = await sandbox.runCommand({
       cmd: "bash",
       args: ["-c", command, "proofloop", ...args],
-      cwd: "/vercel/sandbox",
+      cwd: sandbox.cwd,
     });
+    stage = "read";
     const stdout = await result.stdout();
     const error =
       stdout.length > 4096
@@ -74,6 +78,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error(
       "Isolated runner request failed",
+      stage,
       error instanceof Error ? error.name : "unknown",
     );
     return NextResponse.json(
