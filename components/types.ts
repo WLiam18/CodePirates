@@ -142,6 +142,15 @@ export const stageName = (stage: string) =>
 export const languageName = (language: string) =>
   language === "javascript" ? "JavaScript" : "Python";
 
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfter: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function request<T>(
   path: string,
   options?: {
@@ -168,12 +177,15 @@ export async function request<T>(
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = body.detail;
-    throw new Error(
+    throw new RequestError(
       typeof detail === "string"
         ? detail
         : Array.isArray(detail)
           ? detail.map((item) => item.msg).join(". ")
           : "The request could not be completed.",
+      response.status === 503
+        ? Number(response.headers.get("Retry-After") || 0)
+        : 0,
     );
   }
   return (response.status === 204 ? undefined : await response.json()) as T;

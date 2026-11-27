@@ -46,3 +46,21 @@ Deploy the Next.js app from the repository root and set `ASSESSMENT_API_URL` to 
 For a shared deployment, configure a separately isolated Judge0 service using `JUDGE0_URL` and `JUDGE0_TOKEN`. Configure Judge0 to allow synchronous result reads, disable execution networking, and restrict inbound access to the assessment backend. The API sets per-execution resource limits. The Docker CLI fallback is for local development. Hosted deployments should never mount a Docker socket into the assessment API. Use new privately authored hidden cases for real hiring assessments, since the starter catalog is public source code.
 
 For CI-style verification using real Docker test execution, run `TEST_DOCKER=1 python -m unittest discover -s tests -v`. Run `npm run build` to validate the production frontend.
+
+### Vercel Hobby demo
+
+The hosted demo deploys Next.js to Vercel and runs the Python API and isolated
+Docker jobs in a named Vercel Sandbox. The frontend authenticates its requests
+to the API with a server-only proxy credential. The Sandbox stores demo data
+and model assets on its snapshotted filesystem. Sandbox time, storage, and
+traffic are subject to the team's free-tier limits and users may see a startup
+delay when the Sandbox wakes. Use the external API, database, and runner
+configuration above for production data.
+
+Set `PROOFLOOP_VERCEL_SANDBOX=1`, `PROOFLOOP_PROXY_TOKEN`,
+`ADMIN_ACCESS_KEY`, and `EVALUATOR_ACCESS_KEY` as server environment variables.
+If deploying via uploaded files, set `PROOFLOOP_SOURCE_SHA` to the commit
+published on GitHub for the backend to fetch. Git-connected builds use
+`VERCEL_GIT_COMMIT_SHA`. The deployment uses its Vercel OIDC identity for Sandbox
+access. For a shared demo, leave `GROQ_API_KEY` empty so each candidate uses
+their own Groq credential in Provider settings.

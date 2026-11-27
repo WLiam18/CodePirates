@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light;
+  --paper: #f8f9fc;
+  --white: #fff;
+  --surface: #eef1f7;
+  --wash: #edf2ff;
+  --ink: #191e2b;
+  --muted: #46516a;
+  --subtle: #59657e;
+  --rule: #d5dbe7;
+  --line-strong: #aab5cb;
+  --accent: #214abf;
+  --accent-deep: #13338f;
+  --accent-ink: #fff;
+  --graphite: #1e1e1e;
+  --graphite-ink: #e4e8f0;
+  --good: #215e4a;
+  --good-wash: #eaf5ee;
+  --warning: #70431c;
+  --warning-wash: #fff3e2;
+  --danger: #902d38;
+  --danger-wash: #fceef0;
+  --overlay: #161b2d82;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-display: "Familjen Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius: 3px;
+  --container: 1200px;
+  --gutter: clamp(16px, 4vw, 56px);
+}

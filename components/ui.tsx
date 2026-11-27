@@ -3,15 +3,9 @@ import {
   CheckCircle2,
   CircleAlert,
   Code2,
-  Fingerprint,
-  FlaskConical,
   Gauge,
-  GitBranch,
-  LayoutGrid,
   Layers3,
-  ListChecks,
   Settings2,
-  Sparkles,
   Timer,
   Zap,
 } from "lucide-react";
@@ -30,11 +24,7 @@ export function Brand({ small = false }: { small?: boolean }) {
       <span className="brand-icon">
         <Layers3 size={small ? 16 : 20} strokeWidth={2.3} />
       </span>
-      {!small && (
-        <span>
-          ProofLoop<span className="brand-period">.</span>
-        </span>
-      )}
+      {!small && <span>ProofLoop</span>}
     </div>
   );
 }
@@ -128,38 +118,6 @@ export function Modal({
     </div>
   );
 }
-export function TimelineArt() {
-  return (
-    <div className="hero-art" aria-hidden="true">
-      <div className="art-grid" />
-      <div className="art-orbit orbit-one" />
-      <div className="art-orbit orbit-two" />
-      <div className="art-chip art-a">
-        <Sparkles size={21} />
-        <span>
-          <b>Prompt</b>
-          <i />
-        </span>
-      </div>
-      <div className="art-chip art-b">
-        <Code2 size={21} />
-        <span>
-          <b>Revision</b>
-          <i />
-        </span>
-      </div>
-      <div className="art-chip art-c">
-        <CheckCircle2 size={21} />
-        <span>
-          <b>Verified</b>
-          <i />
-        </span>
-      </div>
-      <div className="art-dot" />
-      <div className="art-dot art-dot-two" />
-    </div>
-  );
-}
 export function ChallengeCard({
   challenge,
   onClick,
@@ -174,7 +132,7 @@ export function ChallengeCard({
           <Code2 size={20} />
         </span>
         <Pill tone="green">
-          <span className="dot" /> Published
+          <CheckCircle2 size={13} /> Published
         </Pill>
       </div>
       <h3>{challenge.title}</h3>
@@ -200,138 +158,130 @@ export function Home({
   challenges,
   open,
   navigate,
+  loading,
+  failed,
 }: {
   challenges: Challenge[];
   open: (c: Challenge) => void;
   navigate: (page: string) => void;
+  loading: boolean;
+  failed: boolean;
 }) {
   const lead = challenges[0];
   return (
-    <>
-      <div className="page-heading">
-        <div className="eyebrow">
-          <span className="dot" /> ASSESSMENT STUDIO
-        </div>
-        <h1>Workspace overview</h1>
-        <p>
-          Configure challenges, run assessments, and review the work behind
-          every score.
-        </p>
-      </div>
-      <section className="hero">
-        <div className="hero-body">
-          <span className="hero-tag">
-            <Sparkles size={14} /> AI-ASSISTED CODING
-          </span>
-          <h2>
-            See how candidates
-            <br /> work with AI.
-          </h2>
+    <article className="challenge-register">
+      <header className="page-heading headings-row">
+        <div>
+          <h1>Assessment workbench</h1>
           <p>
-            Follow each prompt, revision, and test result. Give candidates a
-            live token budget and see how they use it.
+            Launch a coding assessment and review how each solution was built.
           </p>
-          <button
-            className="btn mint"
-            onClick={() => (lead ? open(lead) : navigate("admin"))}
-          >
-            {lead ? "Open assessment" : "Configure assessment"}
-          </button>
         </div>
-        <TimelineArt />
-      </section>
-      <div className="overview-stats">
-        <div>
-          <span className="soft-icon">
-            <LayoutGrid size={18} />
-          </span>
-          <div>
-            <strong>{challenges.length}</strong>
-            <small>
-              Published {challenges.length === 1 ? "challenge" : "challenges"}
-            </small>
+        <button
+          className="btn primary"
+          disabled={loading}
+          onClick={() => (lead ? open(lead) : navigate("admin"))}
+        >
+          {lead ? "Open assessment" : "Configure assessment"}
+        </button>
+      </header>
+      <div className="register-layout">
+        <section aria-labelledby="published-challenges">
+          <div className="register-heading">
+            <h2 id="published-challenges">Published challenges</h2>
+            {!loading && !failed && <span>{challenges.length} published</span>}
           </div>
-        </div>
-        <div>
-          <span className="soft-icon">
-            <GitBranch size={18} />
-          </span>
-          <div>
-            <strong>2</strong>
-            <small>Assessment phases</small>
-          </div>
-        </div>
-        <div>
-          <span className="soft-icon">
-            <ListChecks size={18} />
-          </span>
-          <div>
-            <strong>100</strong>
-            <small>Points per assessment</small>
-          </div>
-        </div>
-      </div>
-      <div className="home-grid">
-        <section>
-          <div className="section-heading">
-            <div>
-              <h2>Published challenges</h2>
-              <p>Start a timed candidate session.</p>
+          {loading ? (
+            <div className="register-loading" role="status">
+              Loading challenges…
             </div>
-          </div>
-          <div className="challenge-list">
-            {challenges.length ? (
-              challenges.map((c) => (
-                <ChallengeCard
-                  key={c.id}
-                  challenge={c}
-                  onClick={() => open(c)}
-                />
-              ))
-            ) : (
-              <p className="empty">Published challenges will appear here.</p>
-            )}
-          </div>
-        </section>
-        <section>
-          <div className="section-heading">
-            <div>
-              <h2>Assessment flow</h2>
-              <p>What each candidate works through.</p>
+          ) : failed ? (
+            <p className="empty">The challenge list is unavailable.</p>
+          ) : challenges.length ? (
+            <div className="table-wrap">
+              <table className="register-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Challenge</th>
+                    <th scope="col">Runtime</th>
+                    <th scope="col">Time</th>
+                    <th scope="col">AI budget</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {challenges.map((challenge) => (
+                    <tr key={challenge.id}>
+                      <td>
+                        <button
+                          className="candidate-link"
+                          onClick={() => open(challenge)}
+                        >
+                          {challenge.title}
+                        </button>
+                        <small className="register-description">
+                          {challenge.description}
+                        </small>
+                      </td>
+                      <td>{languageName(challenge.language)}</td>
+                      <td className="numeric">{challenge.minutes} min</td>
+                      <td className="numeric">
+                        {format(challenge.budget)} tokens
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
-          <div className="flow-card">
-            {[
-              {
-                icon: Sparkles,
-                name: "Guide the assistant",
-                sub: "Prompt, inspect the proposal, and run tests.",
-              },
-              {
-                icon: FlaskConical,
-                name: "Repair a regression",
-                sub: "Reproduce and fix a controlled bug independently.",
-              },
-              {
-                icon: Fingerprint,
-                name: "Review the evidence",
-                sub: "Trace points to prompts, revisions, and test runs.",
-              },
-            ].map((step) => (
-              <div className="flow-step" key={step.name}>
-                <span className="soft-icon">
-                  <step.icon size={17} />
-                </span>
-                <div>
-                  <strong>{step.name}</strong>
-                  <small>{step.sub}</small>
-                </div>
-              </div>
-            ))}
-          </div>
+          ) : (
+            <p className="empty">
+              Publish a challenge from Challenge setup to make it available
+              here.
+            </p>
+          )}
         </section>
+        <aside
+          className="assessment-reference"
+          aria-labelledby="reference-title"
+        >
+          <h2 id="reference-title">Assessment flow</h2>
+          <dl className="phase-list">
+            <div>
+              <dt>Build</dt>
+              <dd>Inspect AI proposals and run tests before submitting.</dd>
+            </div>
+            <div>
+              <dt>Debug</dt>
+              <dd>
+                Reproduce and repair an injected regression independently.
+              </dd>
+            </div>
+          </dl>
+          <h3>Scoring</h3>
+          <dl className="score-key">
+            <div>
+              <dt>Prompt quality</dt>
+              <dd>40</dd>
+            </div>
+            <div>
+              <dt>Prompt improvement</dt>
+              <dd>10</dd>
+            </div>
+            <div>
+              <dt>Build tests</dt>
+              <dd>30</dd>
+            </div>
+            <div>
+              <dt>Debug tests</dt>
+              <dd>20</dd>
+            </div>
+            <div>
+              <dt>Total</dt>
+              <dd>100</dd>
+            </div>
+          </dl>
+        </aside>
       </div>
-    </>
+    </article>
   );
 }
 export function ScoreTiles({ score }: { score: Score }) {

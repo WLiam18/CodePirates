@@ -311,11 +311,10 @@ export function Workspace({
     <div className="assessment">
       <header className="assessment-heading">
         <div>
-          <div className="eyebrow">CANDIDATE WORKSPACE</div>
           <h1>{session.challenge.title}</h1>
-          <p>
-            {session.candidate} · {languageName(session.challenge.language)} ·
-            Challenge v{session.challenge.version}
+          <p className="assessment-meta">
+            {session.candidate}, {languageName(session.challenge.language)}
+            <span>Challenge v{session.challenge.version}</span>
           </p>
         </div>
         <div className="session-controls">
@@ -370,7 +369,6 @@ export function Workspace({
           <div className="panel-content">
             {leftTab === "Brief" ? (
               <>
-                <div className="eyebrow">PROBLEM STATEMENT</div>
                 <h2>{session.challenge.title}</h2>
                 <p>{session.challenge.description}</p>
                 <h3>Public tests</h3>
@@ -392,7 +390,7 @@ export function Workspace({
                       <span>
                         {r.source}
                         <small>
-                          {r.id.slice(0, 7)} · {time(r.at)}
+                          {r.id.slice(0, 7)} / {time(r.at)}
                         </small>
                       </span>
                     </button>
@@ -482,7 +480,7 @@ export function Workspace({
                     {latest.counts.passed}/{latest.counts.total} passed
                   </Pill>
                   <span>
-                    {latest.label} · {time(latest.at)}
+                    {latest.label} / {time(latest.at)}
                   </span>
                 </div>
                 <TestRows
@@ -506,7 +504,7 @@ export function Workspace({
                   className="plain-link"
                   onClick={() => setConfirm(true)}
                 >
-                  Finish with the current submission
+                  Finish with this submission
                 </button>
               )}
           </div>
@@ -527,7 +525,7 @@ export function Workspace({
               </span>
               <div>
                 <strong>AI assistant</strong>
-                <small>{session.model.replace("openai/", "")} · Groq</small>
+                <small>{session.model.replace("openai/", "")} / Groq</small>
               </div>
             </div>
             <div className="chat-log" aria-live="polite">
@@ -658,11 +656,11 @@ export function Workspace({
       )}
       {snapshot && (
         <Modal
-          title={snapshot.source + " · " + snapshot.id.slice(0, 7)}
+          title={snapshot.source + " / " + snapshot.id.slice(0, 7)}
           close={() => setSnapshot(undefined)}
         >
           <p>
-            {time(snapshot.at)} · Saved revision compared with the current file
+            {time(snapshot.at)} / Saved revision compared with the current file
           </p>
           <DiffEditor
             height="350px"

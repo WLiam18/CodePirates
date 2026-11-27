@@ -8,8 +8,6 @@ import {
   LayoutGrid,
   Menu,
   Settings2,
-  ShieldCheck,
-  Sparkles,
   Timer,
   X,
   Zap,
@@ -32,6 +30,7 @@ import {
   format,
   languageName,
   request,
+  RequestError,
 } from "../components/types";
 
 const entries = [
@@ -59,26 +58,51 @@ export default function Page() {
   const [joining, setJoining] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [online, setOnline] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   function refresh() {
     return request<Challenge[]>("/challenges").then((result) => {
       setChallenges(result);
       setOnline(true);
+      setLoadFailed(false);
       return result;
     });
   }
   useEffect(() => {
     const slug = new URLSearchParams(location.search).get("challenge");
-    refresh()
-      .then((result) => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    async function loadChallenges(attempt = 0) {
+      try {
+        const result = await refresh();
+        if (disposed) return;
         if (slug) {
           const chosen = result.find((c) => c.id === slug);
           setPage("candidate");
           if (chosen) setOpen(chosen);
           else setError("This challenge link is unavailable.");
         }
-      })
-      .catch((failure) => setError(failure.message));
+        setLoading(false);
+      } catch (failure) {
+        if (disposed) return;
+        if (
+          failure instanceof RequestError &&
+          failure.retryAfter > 0 &&
+          attempt < 30
+        ) {
+          retry = setTimeout(
+            () => void loadChallenges(attempt + 1),
+            failure.retryAfter * 1000,
+          );
+        } else {
+          setLoadFailed(true);
+          setError((failure as Error).message);
+          setLoading(false);
+        }
+      }
+    }
+    void loadChallenges();
     try {
       const resume = JSON.parse(
         sessionStorage.getItem("proofloop-session") || "null",
@@ -94,6 +118,10 @@ export default function Page() {
     } catch {
       sessionStorage.removeItem("proofloop-session");
     }
+    return () => {
+      disposed = true;
+      if (retry) clearTimeout(retry);
+    };
   }, []);
 
   function go(value: string) {
@@ -157,82 +185,74 @@ export default function Page() {
 
   return (
     <div className={"shell " + (page === "candidate" && session ? "wide" : "")}>
-      {mobile && (
-        <button
-          className="navigation-overlay"
-          aria-label="Close menu"
-          onClick={() => setMobile(false)}
-        />
-      )}
-      <aside className={"sidebar " + (mobile ? "sidebar-open" : "")}>
-        <button
-          className="brand-button"
-          onClick={() => navigate("home")}
-          aria-label="ProofLoop overview"
-        >
-          <Brand />
-        </button>
-        <div className="workspace-name">
-          <span className="workspace-mark">P</span>
-          <div>
-            <strong>ProofLoop Studio</strong>
-            <small>Assessment workspace</small>
-          </div>
-        </div>
-        <span className="nav-label">WORKSPACE</span>
-        <nav aria-label="Workspace">
-          {entries.map((entry) => (
-            <button
-              key={entry.id}
-              className={entry.id === page ? "active" : ""}
-              onClick={() => navigate(entry.id)}
-            >
-              <entry.icon size={18} />
-              {entry.label}
-            </button>
-          ))}
-        </nav>
-        <div className="side-bottom">
-          <button onClick={settings}>
-            <Sparkles size={17} /> Provider settings
+      <header className="topbar">
+        <div className="product-nav">
+          <button
+            className="brand-button"
+            onClick={() => navigate("home")}
+            aria-label="ProofLoop overview"
+          >
+            <Brand />
           </button>
-          <button onClick={() => setInfo(true)}>
-            <CircleHelp size={17} /> Assessment guide
+          <button
+            className="icon-btn menu-btn"
+            onClick={() => setMobile(!mobile)}
+            aria-expanded={mobile}
+            aria-controls="workspace-navigation"
+            aria-label="Toggle menu"
+          >
+            {mobile ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <div className="side-status">
-            <span className={online ? "dot" : "dot offline"} />
-            {online ? "Assessment API online" : "Connecting to assessment API"}
-          </div>
+          <nav
+            id="workspace-navigation"
+            className={mobile ? "app-nav is-open" : "app-nav"}
+            aria-label="Workspace"
+          >
+            {entries.map((entry) => (
+              <button
+                key={entry.id}
+                aria-current={entry.id === page ? "page" : undefined}
+                onClick={() => navigate(entry.id)}
+              >
+                <entry.icon size={16} />
+                {entry.label}
+              </button>
+            ))}
+          </nav>
         </div>
-      </aside>
+        <div className="utility-nav">
+          <span className="service-state" role="status">
+            {online ? "API online" : loadFailed ? "API offline" : "Connecting"}
+          </span>
+          <button
+            className="icon-btn"
+            onClick={settings}
+            aria-label="Provider settings"
+            title="Provider settings"
+          >
+            <Settings2 size={18} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => setInfo(true)}
+            aria-label="Assessment guide"
+            title="Assessment guide"
+          >
+            <CircleHelp size={18} />
+          </button>
+        </div>
+      </header>
       <div className="body">
-        <header className="topbar">
-          <div>
-            <button
-              className="icon-btn menu-btn"
-              onClick={() => setMobile(!mobile)}
-              aria-label="Toggle menu"
-            >
-              {mobile ? <X size={20} /> : <Menu size={20} />}
-            </button>
-            <span className="breadcrumb">
-              Studio <span>/</span>{" "}
-              <strong>{entries.find((e) => e.id === page)?.label}</strong>
-            </span>
-          </div>
-          <div>
-            <Pill tone="green">
-              <ShieldCheck size={14} /> Evidence tracked
-            </Pill>
-            <span className="avatar" aria-hidden="true">
-              PL
-            </span>
-          </div>
-        </header>
         <main className="main">
           <ErrorBox error={error} />
           {page === "home" && (
-            <Home challenges={challenges} open={choose} navigate={navigate} />
+            <Home
+              challenges={challenges}
+              open={choose}
+              navigate={navigate}
+              loading={loading}
+              failed={loadFailed}
+            />
           )}
           {page === "candidate" &&
             (session && credentials ? (
@@ -246,7 +266,6 @@ export default function Page() {
             ) : (
               <>
                 <div className="page-heading">
-                  <div className="eyebrow">CANDIDATE WORKSPACE</div>
                   <h1>Choose an assessment</h1>
                   <p>Your timer starts when you enter the workspace.</p>
                 </div>

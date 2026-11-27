@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  BarChart3,
   CheckCircle2,
   ClipboardCopy,
   Code2,
@@ -15,7 +14,6 @@ import {
   Plus,
   Save,
   Settings2,
-  Zap,
 } from "lucide-react";
 import {
   type Challenge,
@@ -169,7 +167,7 @@ export function Admin({
       );
       setSelected(edit(result));
       setNotice(
-        published ? "Published · version " + result.version : "Draft saved",
+        published ? "Published / version " + result.version : "Draft saved",
       );
       changed();
     } catch (failure) {
@@ -182,7 +180,6 @@ export function Admin({
     <>
       <div className="page-heading headings-row">
         <div>
-          <div className="eyebrow">ADMINISTRATION</div>
           <h1>Challenges</h1>
           <p>Configure, validate, and launch timed assessments.</p>
         </div>
@@ -192,7 +189,7 @@ export function Admin({
       </div>
       <div className="manage-grid">
         <aside className="panel manage-side">
-          <span className="eyebrow">CHALLENGE LIBRARY</span>
+          <h2>Challenge library</h2>
           {records.map((record) => (
             <button
               key={record.id}
@@ -538,11 +535,10 @@ export function Evaluate({
     <>
       <div className="page-heading headings-row">
         <div>
-          <div className="eyebrow">EVALUATOR WORKSPACE</div>
           <h1>{detail ? detail.candidate : "Assessment reviews"}</h1>
           <p>
             {detail
-              ? detail.challenge.title + " · " + stageName(detail.stage)
+              ? detail.challenge.title + " / " + stageName(detail.stage)
               : "Compare outcomes, token usage, and the evidence behind each score."}
           </p>
         </div>
@@ -596,7 +592,7 @@ export function Evaluate({
                     </Pill>
                   </div>
                   <span>
-                    {format(row.points)} / {row.maximum} · {row.reason}
+                    {format(row.points)} / {row.maximum} / {row.reason}
                   </span>
                   {row.evidence && <blockquote>{row.evidence}</blockquote>}
                   {row.confidence !== null && (
@@ -656,7 +652,7 @@ export function Evaluate({
                     {revision && (
                       <div className="event-body">
                         <small>
-                          Revision {revision.id.slice(0, 8)} · {revision.source}
+                          Revision {revision.id.slice(0, 8)} / {revision.source}
                         </small>
                         <pre>
                           {revision.code}
@@ -671,7 +667,7 @@ export function Evaluate({
                         <p>{turn.message}</p>
                         <small>
                           {format(turn.usage.input + turn.usage.output)} tokens
-                          · {format(turn.context.saved)} estimated saved
+                          / {format(turn.context.saved)} estimated saved
                         </small>
                       </div>
                     )}
@@ -697,7 +693,7 @@ export function Evaluate({
                     {detail[key].map((row) => (
                       <div className="event-body" key={row.id}>
                         {row.passed ? "✓" : "×"} {row.name}
-                        {row.hidden ? " · hidden" : ""}
+                        {row.hidden ? " / hidden" : ""}
                       </div>
                     ))}
                   </details>
@@ -710,27 +706,18 @@ export function Evaluate({
         <>
           <div className="overview-stats">
             <div>
-              <span className="soft-icon">
-                <ListChecks size={18} />
-              </span>
               <div>
                 <strong>{selected.length}</strong>
                 <small>Candidate sessions</small>
               </div>
             </div>
             <div>
-              <span className="soft-icon">
-                <BarChart3 size={18} />
-              </span>
               <div>
                 <strong>{format(average)}</strong>
                 <small>Average completed score</small>
               </div>
             </div>
             <div>
-              <span className="soft-icon">
-                <Zap size={18} />
-              </span>
               <div>
                 <strong>{format(usage)}</strong>
                 <small>Average AI tokens</small>
@@ -830,7 +817,7 @@ export function Evaluate({
                       />
                     </span>
                     <small>
-                      {format(r.score.total)} pts · {format(r.used)} tokens
+                      {format(r.score.total)} pts / {format(r.used)} tokens
                     </small>
                   </div>
                 ))}
@@ -859,12 +846,12 @@ export function Evaluate({
                 value={level}
                 onChange={(e) => setLevel(Number(e.target.value))}
               >
-                <option value="0">Absent · 0 points</option>
+                <option value="0">Absent / 0 points</option>
                 <option value="1">
-                  Partial · {adjustment.maximum / 2} points
+                  Partial / {adjustment.maximum / 2} points
                 </option>
                 <option value="2">
-                  Complete · {adjustment.maximum} points
+                  Complete / {adjustment.maximum} points
                 </option>
               </select>
             </label>

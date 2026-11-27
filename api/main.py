@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import grading, intelligence, runner, store
@@ -196,6 +196,15 @@ async def lifespan(app):
     yield
 
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
+
+@app.middleware("http")
+async def verify_proxy(request: Request, call_next):
+    token = os.getenv("PROOFLOOP_PROXY_TOKEN")
+    incoming = request.headers.get("X-ProofLoop-Proxy", "")
+    if token and not hmac.compare_digest(token, incoming):
+        return Response(status_code=403)
+    return await call_next(request)
+
 CandidateKey = Annotated[str | None, Header(alias="X-Session-Key")]
 AdminKey = Annotated[str | None, Header(alias="X-Workspace-Key")]
 GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
