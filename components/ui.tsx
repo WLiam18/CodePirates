@@ -13,6 +13,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import {
   type Challenge,
   type Score,
+  type TokenMetrics,
   type Turn,
   format,
   languageName,
@@ -257,7 +258,8 @@ export function Home({
             <div>
               <dt>Debug</dt>
               <dd>
-                Reproduce and repair an injected regression independently.
+                Explain an injected regression to the assistant, then verify the
+                repair.
               </dd>
             </div>
           </dl>
@@ -316,19 +318,24 @@ export function TokenCard({
   used,
   budget,
   turns,
+  metrics,
   hint,
   estimate,
+  canSend,
   settings,
 }: {
   used: number;
   budget: number;
   turns: Turn[];
+  metrics?: TokenMetrics;
   hint?: string;
   estimate?: number;
+  canSend?: boolean;
   settings: () => void;
 }) {
   const ratio = Math.min(100, (100 * used) / budget);
   const warned =
+    canSend === false ||
     ratio >= 75 ||
     (estimate !== undefined && estimate >= 0.25 * (budget - used));
   let running = 0;
@@ -362,9 +369,25 @@ export function TokenCard({
         <i style={{ width: ratio + "%" }} />
       </div>
       <div className="token-caption">
-        <span>{format(used)} used</span>
+        <span>{format(used)} provider tokens used</span>
         <span>{format(budget)} budget</span>
       </div>
+      {metrics && used > 0 && (
+        <dl className="token-breakdown">
+          <div>
+            <dt>Full-history usage (est.)</dt>
+            <dd>{format(metrics.estimated_full_history_total)}</dd>
+          </div>
+          <div>
+            <dt>Input avoided (est.)</dt>
+            <dd>{format(metrics.estimated_saved)}</dd>
+          </div>
+          <div>
+            <dt>Cached input (included)</dt>
+            <dd>{format(metrics.cache_hits)}</dd>
+          </div>
+        </dl>
+      )}
       {progress.length > 0 && (
         <div className="trend">
           <span>Usage trend</span>
@@ -385,9 +408,13 @@ export function TokenCard({
       {warned && (
         <div className="warning-text">
           <CircleAlert size={14} />
-          {ratio >= 75
-            ? "Less than 25% of your budget remains."
-            : "This draft uses a large share of your remaining budget."}
+          {used > budget
+            ? `Usage exceeded the budget by ${format(used - budget)} tokens. Continue in the editor.`
+            : canSend === false
+              ? "This request leaves too little room for a reply. Shorten it or continue in the editor."
+              : ratio >= 75
+                ? "Less than 25% of your budget remains."
+                : "This draft uses a large share of your remaining budget."}
         </div>
       )}
       {hint && (

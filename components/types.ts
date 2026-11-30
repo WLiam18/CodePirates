@@ -5,6 +5,8 @@ export type TestCase = {
   expected: unknown;
   hidden?: boolean;
   debug?: boolean;
+  run_id?: string;
+  revision_id?: string;
   weight?: number;
   passed?: boolean;
   actual?: unknown;
@@ -38,6 +40,12 @@ export type Evidence = {
   review: boolean;
   confidence: number | null;
   turn_id?: string;
+  stage?: "build" | "debug";
+  case_name?: string;
+  laya_suggested_points?: number | null;
+  review_reason?: string | null;
+  run_id?: string;
+  revision_id?: string;
 };
 export type Score = {
   quality: number;
@@ -53,6 +61,7 @@ export type Context = {
   compact: number;
   saved: number;
   folded: number;
+  estimator?: string;
 };
 export type Turn = {
   id: string;
@@ -62,9 +71,10 @@ export type Turn = {
   code: string;
   model: string;
   revision_id: string;
-  usage: { input: number; output: number; cached: number };
+  usage: { input: number; output: number; cached: number; reasoning?: number };
   context: Context;
   evidence: TestCase[];
+  stage?: "build" | "debug";
 };
 export type Revision = {
   id: string;
@@ -90,6 +100,15 @@ export type Run = {
   counts: Counts;
   revision_id: string;
 };
+export type TokenMetrics = {
+  input: number;
+  output: number;
+  total: number;
+  cache_hits: number;
+  estimated_saved: number;
+  estimated_full_history_total: number;
+  debug_prompts: number;
+};
 export type Summary = {
   id: string;
   candidate: string;
@@ -102,6 +121,7 @@ export type Summary = {
   used: number;
   saved: number;
   turn_count: number;
+  token_metrics?: TokenMetrics;
 };
 export type Session = Summary & {
   code: string;
@@ -129,7 +149,16 @@ export type Account = {
   workspace_id: string;
   workspace: string;
 };
-export type Estimate = { context: Context; hint: string };
+export type Estimate = {
+  context: Context;
+  hint: string;
+  budget?: {
+    remaining: number;
+    input_reserve: number;
+    completion_cap: number;
+    can_send: boolean;
+  };
+};
 
 export const format = (value: number) =>
   value.toLocaleString("en-US", { maximumFractionDigits: 2 });

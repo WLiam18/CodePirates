@@ -141,3 +141,15 @@ class PlacementTests(unittest.TestCase):
             self.assertEqual(error.status_code, 422)
         valid = self.owner.post("/v1/drives/preview", files={"file": xlsx([("First", "student@example.test", "Engineering", 1)])})
         self.assertEqual(valid.json(), {"count": 1, "sample": [{"name": "First", "email": "student@example.test", "department": "Engineering", "external_id": "1"}]})
+
+    def test_direct_assessment_is_available_without_a_drive(self):
+        invite = self.owner.post("/v1/assessments", json={"name": "Direct Candidate", "email": "direct@example.test", "challenge_id": "retry-scheduler"})
+        self.assertEqual(invite.status_code, 201, invite.text)
+        self.assertEqual(self.owner.get("/v1/drives").json(), [])
+        listed = self.owner.get("/v1/assessments").json()[0]
+        self.assertEqual(listed["candidate"], "Direct Candidate")
+        roster = self.owner.get("/v1/drives/" + listed["id"]).json()["roster"]
+        result = self.client().post("/v1/check-in/begin", json={"code": roster[0]["code"]})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["session"]["candidate"], "Direct Candidate")
+        self.assertEqual(self.owner.get("/v1/evaluation").json()[0]["id"], result.json()["session"]["id"])

@@ -5,47 +5,81 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .intelligence import laya_scores
+from .intelligence import laya_scores, turn_stage
 
 def fraction(results):
     total = sum(case["weight"] for case in results)
     passed = sum(case["weight"] for case in results if case["passed"])
     return passed / total if total else 0
 
-def evidence_for(key, turns):
-    if key in ("evidence", "focus"):
-        return next((turn for turn in reversed(turns[1:]) if turn.get("evidence")), turns[-1] if len(turns) > 1 else {})
-    return turns[0] if turns else {}
+def followup_levels(turn):
+    prompt = turn["prompt"]
+    evidence = (turn.get("evidence") or [{}])[0]
+    references_case = bool(evidence and evidence["name"].casefold() in prompt.casefold())
+    describes_failure = bool(re.search(r"\b(fail(?:ed|ing|ure)?|actual|instead|mismatch|unexpected|regression)\b", prompt, re.I))
+    proposes_change = bool(re.search(r"\b(fix|change|replace|return|handle|modify|update|investigate|adjust)\b", prompt, re.I))
+    checks_behavior = bool(re.search(r"\b(keep|preserve|only|unchanged|still|verify|assert|re-?run)\b", prompt, re.I))
+    grounds_result = (references_case and (describes_failure or proposes_change)) or (describes_failure and bool(
+        re.search(r"\b(expected|return|returns|got|input|observed)\b", prompt, re.I)))
+    return {"evidence": 2 if evidence and grounds_result else int(grounds_result or describes_failure),
+            "focus": int(proposes_change) + int(proposes_change and checks_behavior)}
 
-def rule_levels(turns):
-    initial = turns[0]["prompt"] if turns else ""
-    match = lambda pattern: bool(re.search(pattern, initial, re.I))
-    followups = turns[1:]
-    observed = any(turn.get("evidence") or re.search(r"fail(ed|ing)?|coverage|edge case|expected", turn["prompt"], re.I) for turn in followups)
-    focused = any(re.search(r"keep|preserve|only|unchanged|smallest|still", turn["prompt"], re.I) for turn in followups)
+
+def rubric_turns(turns):
+    initial = next((turn for turn in turns if turn_stage(turn) == "build"), {})
+    seen = set()
+    candidates = []
+    for turn in turns:
+        normalized = " ".join(re.findall(r"\w+", turn["prompt"].casefold()))
+        key = turn_stage(turn), normalized
+        if not normalized or key in seen:
+            continue
+        seen.add(key)
+        if turn is not initial:
+            candidates.append(turn)
+    def evidence_strength(turn):
+        levels = followup_levels(turn)
+        return sum(levels.values()), bool(turn.get("evidence")), turn_stage(turn) == "debug"
+    followup = max(candidates, key=evidence_strength, default={})
+    return initial, followup
+
+
+def rule_levels(initial, followup):
+    prompt = initial.get("prompt", "")
+    match = lambda pattern: bool(re.search(pattern, prompt, re.I))
     return dict(contract=int(match(r"\bsolve\b|\bfunction\b")) + int(match(r"return|output")),
                 constraints=int(match(r"must|only|use|avoid")) + int(match(r"\bPython\b|\blibrary\b|\bcomplexity\b|\binteger\b")),
                 examples=int(match(r"example|edge|zero|empty|boundary")) + int(match(r"expected|returns? [0-9]|None|null")),
                 verification=int(match(r"test|verify|assert")) + int(match(r"test .*\b(0|empty|overdue|boundary|exhausted)\b|assert")),
-                evidence=2 if any(turn.get("evidence") for turn in followups) else int(observed),
-                focus=2 if focused else int(bool(followups)))
+                **(followup_levels(followup) if followup else {"evidence": 0, "focus": 0}))
+
 
 def rubric_score(record, use_laya=True):
-    turns = record["turns"]
-    model, status = laya_scores(record["challenge"], turns) if use_laya else ({}, "synthetic-reference")
-    levels = rule_levels(turns)
+    initial, followup = rubric_turns(record["turns"])
+    model, status = laya_scores(record["challenge"], initial, followup) if use_laya else ({}, "synthetic-reference")
+    levels = rule_levels(initial, followup)
     rows = []
     for row in record["challenge"]["rubric"]:
         key = row["id"]
         decision = model.get(key)
-        turn = evidence_for(key, turns)
-        usable = bool(turn and decision and not decision["review"])
-        level = decision["level"] if usable else (levels[key] if turn else 0)
-        maximum = 5 if key in ("evidence", "focus") else 10
+        improvement = key in ("evidence", "focus")
+        turn = followup if improvement else initial
+        corroborated = bool(decision and decision["level"] == levels[key])
+        usable = bool(turn and corroborated and not decision["review"])
+        level = decision["level"] if usable else levels[key]
+        maximum = 5 if improvement else 10
+        case = next(iter(turn.get("evidence", [])), {})
         rows.append({"id": key, "label": row["label"], "points": level * maximum / 2, "maximum": maximum,
                      "reason": row["anchors"][level], "evidence": (turn.get("prompt") or "")[:500],
-                     "turn_id": turn.get("id"), "source": "Laya" if usable else ("Rule-based" if turn else "No evidence"),
-                     "review": bool(turn and (not usable)), "confidence": decision["confidence"] if decision else None})
+                     "turn_id": turn.get("id"), "stage": turn_stage(turn) if turn else None,
+                     "case_name": case.get("name"), "run_id": case.get("run_id"), "revision_id": case.get("revision_id"),
+                     "source": "Laya" if usable else ("Rule-based" if turn else "No evidence"),
+                     "review": bool(turn and not usable), "confidence": decision["confidence"] if decision else None,
+                     "laya_suggested_points": decision["level"] * maximum / 2 if decision else None,
+                     "review_reason": ("The model abstained or confidence was below the review threshold." if decision["review"]
+                                       else "The model and rubric checks disagreed.") if decision and not usable else None})
+    if status == "laya" and any(row["review"] for row in rows):
+        status = "review-required"
     return rows, status
 
 def score(record):
@@ -61,26 +95,45 @@ def score(record):
 def tokens(record):
     return sum(turn["usage"]["input"] + turn["usage"]["output"] for turn in record["turns"])
 
+def token_metrics(record):
+    turns = record["turns"]
+    input_tokens = sum(turn["usage"]["input"] for turn in turns)
+    output_tokens = sum(turn["usage"]["output"] for turn in turns)
+    saved = sum(turn["context"]["saved"] for turn in turns)
+    total = input_tokens + output_tokens
+    return {"input": input_tokens, "output": output_tokens, "total": total,
+            "cache_hits": sum(turn["usage"].get("cached", 0) for turn in turns),
+            "estimated_saved": saved, "estimated_full_history_total": total + saved,
+            "debug_prompts": sum(turn_stage(turn) == "debug" for turn in turns)}
+
 def export(records):
     workbook = Workbook()
     scores = workbook.active
     scores.title = "Scorecards"
-    scores.append(["Candidate", "Challenge", "Stage", "Prompt quality /40", "Improvement /10", "Build /30", "Debug /20", "Total /100", "Tokens used", "Budget", "Synthetic", "Laya"])
+    scores.append(["Candidate", "Challenge", "Stage", "Prompt quality /40", "Improvement /10", "Build /30", "Debug /20", "Total /100", "Tokens used", "Budget", "Synthetic", "Laya",
+                   "Full-history total (est.)", "Input avoided (est.)", "Cached input (included)", "Debug prompts"])
     usage = workbook.create_sheet("Token analytics")
-    usage.append(["Candidate", "Request", "Model", "Input", "Output", "Cached input", "Full history estimate", "Compact estimate", "Estimated saved", "Source"])
+    usage.append(["Candidate", "Request", "Model", "Input", "Output", "Cached input", "Full history estimate", "Compact estimate", "Estimated saved", "Source",
+                  "Phase", "Estimator", "Reasoning (included in output)"])
     evidence = workbook.create_sheet("Rubric evidence")
-    evidence.append(["Candidate", "Criterion", "Points", "Maximum", "Reason", "Prompt excerpt", "Source", "Review needed", "Confidence", "Original points", "Original evaluator"])
+    evidence.append(["Candidate", "Criterion", "Points", "Maximum", "Reason", "Prompt excerpt", "Source", "Review needed", "Confidence", "Original points", "Original evaluator",
+                     "Phase", "Prompt ID", "Public case", "Run ID", "Revision ID", "Laya suggestion", "Review reason"])
     for record in records:
         result = score(record)
+        metrics = token_metrics(record)
         scores.append([record["candidate"], record["challenge"]["title"], record["stage"], *[result[k] for k in ("quality", "improvement", "build", "debug", "total")],
-                       tokens(record), record["challenge"]["budget"], record["synthetic"], result["laya"]])
+                       metrics["total"], record["challenge"]["budget"], record["synthetic"], result["laya"],
+                       metrics["estimated_full_history_total"], metrics["estimated_saved"], metrics["cache_hits"], metrics["debug_prompts"]])
         for turn in record["turns"]:
             totals, context = turn["usage"], turn["context"]
             usage.append([record["candidate"], turn["id"], turn["model"], totals["input"], totals["output"], totals["cached"],
-                          context["full"], context["compact"], context["saved"], "Synthetic" if record["synthetic"] else "Provider"])
+                          context["full"], context["compact"], context["saved"], "Synthetic" if record["synthetic"] else "Provider",
+                          turn_stage(turn), context.get("estimator", "Legacy estimate"), totals.get("reasoning")])
         for row in result["rubric"]:
             evidence.append([record["candidate"], row["label"], row["points"], row["maximum"], row["reason"], row["evidence"],
-                             row["source"], row["review"], row["confidence"], (row.get("original") or {}).get("points"), (row.get("original") or {}).get("source")])
+                             row["source"], row["review"], row["confidence"], (row.get("original") or {}).get("points"), (row.get("original") or {}).get("source"),
+                             row.get("stage"), row.get("turn_id"), row.get("case_name"), row.get("run_id"), row.get("revision_id"),
+                             row.get("laya_suggested_points"), row.get("review_reason")])
     for sheet in workbook:
         sheet.freeze_panes = "C2"
         sheet.auto_filter.ref = sheet.dimensions

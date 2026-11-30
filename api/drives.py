@@ -204,17 +204,69 @@ def preview(request: Request, file: Annotated[UploadFile, File()]):
 @router.get("/drives")
 def index(request: Request):
     user = accounts.require(request, admin=True)
+    return campaign_list(user["workspace_id"], individual=False)
+
+
+def campaign_list(workspace_id, individual):
     with store.db() as connection:
-        drives = connection.execute(store.sql("SELECT id, name, opens, closes, challenges FROM drives WHERE workspace_id = ? ORDER BY opens DESC"),
-                                    (user["workspace_id"],)).fetchall()
+        condition = "IS NOT NULL" if individual else "IS NULL"
+        drives = connection.execute(store.sql(f"""
+            SELECT d.id, d.name, d.opens, d.closes, d.challenges FROM drives d
+            LEFT JOIN individual_assessments a ON a.drive_id = d.id
+            WHERE d.workspace_id = ? AND a.drive_id {condition} ORDER BY d.opens DESC
+        """), (workspace_id,)).fetchall()
         statuses = {}
-        for drive_id, data in connection.execute(store.sql("""
-            SELECT d.id, s.data FROM drives d
+        candidates = {}
+        for drive_id, encoded_candidate, data in connection.execute(store.sql(f"""
+            SELECT d.id, i.candidate, s.data FROM drives d
+            LEFT JOIN individual_assessments a ON a.drive_id = d.id
             JOIN drive_invites i ON i.drive_id = d.id LEFT JOIN sessions s ON s.id = i.session_id
-            WHERE d.workspace_id = ?
-        """), (user["workspace_id"],)):
+            WHERE d.workspace_id = ? AND a.drive_id {condition}
+        """), (workspace_id,)):
             statuses.setdefault(drive_id, Counter())[status_for(data)] += 1
-    return [drive_view(row, statuses.get(row[0], Counter())) for row in drives]
+            if individual:
+                candidates[drive_id] = json.loads(encoded_candidate)["name"]
+    return [{**drive_view(row, statuses.get(row[0], Counter())),
+             **({"candidate": candidates.get(row[0])} if individual else {})} for row in drives]
+
+
+class AssessmentInvitation(accounts.Invitation):
+    name: str = Field(min_length=1, max_length=80)
+    challenge_id: str = Field(min_length=1, max_length=55)
+
+
+@router.get("/assessments")
+def assessments(request: Request):
+    user = accounts.require(request, admin=True)
+    return campaign_list(user["workspace_id"], individual=True)
+
+
+@router.post("/assessments", status_code=201)
+def invite_candidate(payload: AssessmentInvitation, request: Request):
+    user = accounts.require(request, admin=True)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "Enter the candidate’s name.")
+    challenge = store.workspace_challenges(user["workspace_id"]).get(payload.challenge_id)
+    if not challenge or not challenge["published"]:
+        raise HTTPException(422, "Choose a published challenge.")
+    drive_id = uuid.uuid4().hex
+    start = int(time.time())
+    end = start + 7 * 86400
+    encoded = json.dumps({challenge["id"]: challenge})
+    candidate = {"name": name, "email": payload.email, "department": "", "external_id": ""}
+    with store.db() as connection:
+        connection.execute(store.sql("INSERT INTO drives (id, workspace_id, name, opens, closes, challenges) VALUES (?, ?, ?, ?, ?, ?)"),
+                           (drive_id, user["workspace_id"], challenge["title"], start, end, encoded))
+        connection.execute(store.sql("INSERT INTO individual_assessments (drive_id) VALUES (?)"), (drive_id,))
+        add_invite(connection, drive_id, candidate, challenge["id"])
+    return drive_view((drive_id, challenge["title"], start, end, encoded), Counter(invited=1))
+
+
+def add_invite(connection, drive_id, candidate, challenge_id):
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    connection.execute(store.sql("INSERT INTO drive_invites (code, drive_id, candidate, challenge_id) VALUES (?, ?, ?, ?)"),
+                       (code, drive_id, json.dumps(candidate), challenge_id))
 
 
 @router.post("/drives", status_code=201)
@@ -255,9 +307,7 @@ def create_drive(request, data, name, opens, closes, challenge_ids):
         connection.execute(store.sql("INSERT INTO drives (id, workspace_id, name, opens, closes, challenges) VALUES (?, ?, ?, ?, ?, ?)"),
                            (drive_id, user["workspace_id"], name, start, end, encoded))
         for candidate, challenge_id in zip(roster, assignments):
-            code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
-            connection.execute(store.sql("INSERT INTO drive_invites (code, drive_id, candidate, challenge_id) VALUES (?, ?, ?, ?)"),
-                               (code, drive_id, json.dumps(candidate), challenge_id))
+            add_invite(connection, drive_id, candidate, challenge_id)
     return drive_view((drive_id, name, start, end, encoded), Counter(invited=len(roster)))
 
 

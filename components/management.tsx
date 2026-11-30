@@ -577,6 +577,12 @@ export function Evaluate({
               <span>Estimated input saved</span>
               <strong>{format(detail.saved)}</strong>
             </div>
+            {detail.token_metrics && (
+              <div>
+                <span>Debug prompts</span>
+                <strong>{format(detail.token_metrics.debug_prompts)}</strong>
+              </div>
+            )}
             <Pill tone={detail.synthetic ? "amber" : "green"}>
               {detail.synthetic ? "Synthetic" : "Live session"}
             </Pill>
@@ -598,9 +604,22 @@ export function Evaluate({
                     {format(row.points)} / {row.maximum} / {row.reason}
                   </span>
                   {row.evidence && <blockquote>{row.evidence}</blockquote>}
+                  {row.stage && (
+                    <small>
+                      {row.stage === "debug" ? "Debug prompt" : "Build prompt"}
+                      {row.case_name ? ` · ${row.case_name}` : ""}
+                      {row.run_id ? ` · Run ${row.run_id.slice(0, 7)}` : ""}
+                    </small>
+                  )}
                   {row.confidence !== null && (
                     <small>
-                      Laya confidence {Math.round(row.confidence * 100)}%
+                      Laya model confidence {Math.round(row.confidence * 100)}%
+                    </small>
+                  )}
+                  {row.review && row.laya_suggested_points != null && (
+                    <small>
+                      Laya suggested {format(row.laya_suggested_points)} /{" "}
+                      {row.maximum}. {row.review_reason}
                     </small>
                   )}
                   {(detail.stage === "complete" ||
@@ -665,7 +684,11 @@ export function Evaluate({
                     )}
                     {turn && (
                       <div className="event-body">
-                        <strong>Candidate prompt</strong>
+                        <strong>
+                          {turn.stage === "debug"
+                            ? "Candidate debug prompt"
+                            : "Candidate build prompt"}
+                        </strong>
                         <p>{turn.prompt}</p>
                         <p>{turn.message}</p>
                         <small>

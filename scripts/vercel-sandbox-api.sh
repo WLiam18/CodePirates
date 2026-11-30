@@ -2,6 +2,7 @@
 set -euo pipefail
 
 export HF_HOME=/vercel/sandbox/model-cache
+export TIKTOKEN_ENCODINGS_BASE="$HF_HOME/tokenizer"
 export SQLITE_PATH=/vercel/sandbox/proofloop-data/assessment.sqlite3
 export OMP_NUM_THREADS=1
 venv=/vercel/sandbox/proofloop-venv

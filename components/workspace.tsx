@@ -152,8 +152,11 @@ export function Workspace({
     String(seconds % 60).padStart(2, "0");
 
   function receive(next: Session) {
-    if (next.stage !== session.stage && next.stage === "debug")
+    if (next.stage !== session.stage && next.stage === "debug") {
       setFile("adapter");
+      setAttached("");
+      setProposal(undefined);
+    }
     setSession(next);
     setCode(next.code);
     setAdapter(next.adapter);
@@ -219,21 +222,35 @@ export function Workspace({
   ]);
 
   useEffect(() => {
-    if (!draft.trim() || session.stage !== "build") {
-      setEstimate(undefined);
-      return;
-    }
+    setEstimate(undefined);
+    if (!draft.trim() || !active) return;
+    let current = true;
     const pending = window.setTimeout(() => {
       request<Estimate>(sid + "/estimate", {
         access,
         method: "POST",
-        data: { prompt: draft, evidence_id: attached || null },
+        data: { prompt: draft, evidence_id: attached || null, code, adapter },
       })
-        .then(setEstimate)
+        .then((quote) => {
+          if (current) setEstimate(quote);
+        })
         .catch(() => {});
     }, 450);
-    return () => window.clearTimeout(pending);
-  }, [draft, attached, sid, access, session.stage]);
+    return () => {
+      current = false;
+      window.clearTimeout(pending);
+    };
+  }, [
+    draft,
+    attached,
+    sid,
+    access,
+    active,
+    session.stage,
+    code,
+    adapter,
+    session.used,
+  ]);
 
   useEffect(() => {
     if (!active) return;
@@ -296,7 +313,7 @@ export function Workspace({
   }
 
   function send() {
-    if (draft.trim())
+    if (!disabled && draft.trim() && estimate?.budget?.can_send !== false)
       void act("Generating proposal…", "/prompt", {
         prompt: draft,
         evidence_id: attached || null,
@@ -305,6 +322,7 @@ export function Workspace({
   }
 
   const disabled = !!busy || session.busy || !active || seconds === 0;
+  const debug = session.stage === "debug";
   const ext = session.challenge.language === "javascript" ? "js" : "py";
 
   return (
@@ -334,8 +352,8 @@ export function Workspace({
           <div>
             <strong>A regression has been introduced.</strong>
             <span>
-              Inspect the failing case, repair the adapter, and submit your fix.
-              The AI assistant is paused for this phase.
+              Review the failing case, explain the mismatch to the assistant,
+              and test the adapter repair. The passing solution is read-only.
             </span>
           </div>
         </div>
@@ -422,12 +440,13 @@ export function Workspace({
             height="350px"
             theme="vs-dark"
             language={session.challenge.language}
+            path={sid + "/" + file + "." + ext}
             value={file === "adapter" ? adapter : code}
             onChange={(value) =>
               (file === "adapter" ? setAdapter : setCode)(value || "")
             }
             options={{
-              readOnly: disabled,
+              readOnly: disabled || (debug && file === "solution"),
               minimap: { enabled: false },
               fontSize: 14,
               padding: { top: 15 },
@@ -485,7 +504,7 @@ export function Workspace({
                 </div>
                 <TestRows
                   rows={latest.cases}
-                  attach={session.stage === "build" ? setAttached : undefined}
+                  attach={active ? setAttached : undefined}
                   selected={attached}
                 />
               </>
@@ -514,8 +533,10 @@ export function Workspace({
             used={session.used}
             budget={session.challenge.budget}
             turns={session.turns}
+            metrics={session.token_metrics}
             hint={estimate?.hint}
             estimate={estimate?.context.compact}
+            canSend={estimate?.budget?.can_send}
             settings={provider}
           />
           <section className="panel assistant-panel">
@@ -533,6 +554,12 @@ export function Workspace({
                 session.turns.map((t) => (
                   <div className="chat-turn" key={t.id}>
                     <div className="chat-user">{t.prompt}</div>
+                    {t.stage === "debug" && (
+                      <small className="chat-context-label">
+                        Debug prompt
+                        {t.evidence[0] ? " · " + t.evidence[0].name : ""}
+                      </small>
+                    )}
                     <div className="chat-message">
                       <Bot size={16} />
                       <p>{t.message}</p>
@@ -542,7 +569,10 @@ export function Workspace({
                         className="btn secondary tiny"
                         onClick={() => setProposal(t)}
                       >
-                        <Code2 size={14} /> Review proposal
+                        <Code2 size={14} />{" "}
+                        {t.stage === "debug"
+                          ? "Review adapter repair"
+                          : "Review proposal"}
                       </button>
                     )}
                     <details className="receipt">
@@ -552,14 +582,22 @@ export function Workspace({
                         {format(t.context.saved)} estimated saved
                       </summary>
                       <div>
-                        Full history: {format(t.context.full)} est.
+                        Full-history input: {format(t.context.full)} est.
                         <br />
                         Sent context: {format(t.context.compact)} est.
                         <br />
                         Provider: {format(t.usage.input)} in /{" "}
                         {format(t.usage.output)} out
                         <br />
+                        Cached input (included): {format(t.usage.cached)}
+                        <br />
                         Older turns folded: {t.context.folded}
+                        {t.context.estimator && (
+                          <>
+                            <br />
+                            Estimator: {t.context.estimator}
+                          </>
+                        )}
                       </div>
                     </details>
                   </div>
@@ -573,7 +611,7 @@ export function Workspace({
               )}
               <div ref={chatBottom} />
             </div>
-            {active && session.stage === "build" ? (
+            {active ? (
               <div className="composer">
                 {attached && (
                   <button
@@ -588,7 +626,11 @@ export function Workspace({
                 )}
                 <textarea
                   aria-label="Message AI assistant"
-                  placeholder="Ask for a change or a test…"
+                  placeholder={
+                    debug
+                      ? "Explain the mismatch and request a focused repair…"
+                      : "Ask for a change or a test…"
+                  }
                   value={draft}
                   maxLength={5000}
                   onChange={(e) => setDraft(e.target.value)}
@@ -605,7 +647,11 @@ export function Workspace({
                   <button
                     className="icon-btn send"
                     aria-label="Send prompt"
-                    disabled={disabled || !draft.trim()}
+                    disabled={
+                      disabled ||
+                      !draft.trim() ||
+                      estimate?.budget?.can_send === false
+                    }
                     onClick={send}
                   >
                     <Send size={16} />
@@ -614,21 +660,27 @@ export function Workspace({
               </div>
             ) : (
               <div className="assistant-locked">
-                <ShieldCheck size={15} />{" "}
-                {active ? "Independent debugging" : "Session ended"}
+                <ShieldCheck size={15} /> Session ended
               </div>
             )}
           </section>
         </aside>
       </div>
       {proposal && (
-        <Modal title="Review AI proposal" close={() => setProposal(undefined)}>
+        <Modal
+          title={
+            proposal.stage === "debug"
+              ? "Review adapter repair"
+              : "Review AI proposal"
+          }
+          close={() => setProposal(undefined)}
+        >
           <p>{proposal.message}</p>
           <DiffEditor
             height="350px"
             theme="vs-dark"
             language={session.challenge.language}
-            original={code}
+            original={proposal.stage === "debug" ? adapter : code}
             modified={proposal.code}
             options={{
               readOnly: true,
@@ -645,7 +697,13 @@ export function Workspace({
             </button>
             <button
               className="btn primary"
-              disabled={disabled || session.stage !== "build"}
+              disabled={
+                disabled ||
+                session.stage !== (proposal.stage ?? "build") ||
+                session.revisions.at(-1)?.id !== proposal.revision_id ||
+                code !== session.code ||
+                adapter !== session.adapter
+              }
               onClick={() => act("Applying proposal…", "/apply/" + proposal.id)}
             >
               Apply proposal

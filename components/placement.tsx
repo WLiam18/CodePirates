@@ -80,6 +80,247 @@ function Status({ value }: { value: string }) {
   );
 }
 
+type IndividualAssessment = Drive & { candidate: string };
+
+export function AssessmentInvitations({
+  onReview,
+}: {
+  onReview: (id: string, title: string) => void;
+}) {
+  const [items, setItems] = useState<IndividualAssessment[]>();
+  const [invite, setInvite] = useState<{
+    drive: DriveDetail;
+    recipient: Invite;
+    origin: string;
+  }>();
+  const [form, setForm] = useState(false);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(
+    () =>
+      request<IndividualAssessment[]>("/assessments")
+        .then(setItems)
+        .catch((failure: Error) => setError(failure.message)),
+    [],
+  );
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(refresh, 20_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  async function showInvite(id: string) {
+    setError("");
+    try {
+      const drive = await request<DriveDetail>("/drives/" + id);
+      const recipient = drive.roster[0];
+      if (recipient) setInvite({ drive, recipient, origin: location.origin });
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <div className="dash-heading">
+        <div>
+          <h1>Assessments</h1>
+          <p>
+            Invite candidates to a timed coding challenge and follow their
+            progress.
+          </p>
+        </div>
+        <button className="studio-btn accent" onClick={() => setForm(true)}>
+          <Plus size={18} /> Invite a candidate
+        </button>
+      </div>
+      <ErrorBox error={error} />
+      <section className="dash-card">
+        <div className="dash-card-title">
+          <h2>Candidate assessments</h2>
+          {items && (
+            <span>
+              {items.length} {items.length === 1 ? "invitation" : "invitations"}
+            </span>
+          )}
+        </div>
+        {!items ? (
+          <div className="dash-empty">
+            <p>{error ? "Assessments unavailable." : "Loading assessments…"}</p>
+          </div>
+        ) : items.length ? (
+          <div className="dash-table-wrap">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Challenge</th>
+                  <th>Status</th>
+                  <th>Access</th>
+                  <th aria-label="Scorecards" />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.candidate}</strong>
+                    </td>
+                    <td>{item.name}</td>
+                    <td>
+                      <Status
+                        value={
+                          item.completed
+                            ? "complete"
+                            : item.status === "closed"
+                              ? "closed"
+                              : item.started
+                                ? "started"
+                                : "invited"
+                        }
+                      />
+                    </td>
+                    <td>
+                      <button
+                        className="table-link"
+                        onClick={() => void showInvite(item.id)}
+                      >
+                        <QrCode size={16} /> View invite
+                      </button>
+                    </td>
+                    <td>
+                      <button
+                        className="table-link"
+                        onClick={() => onReview(item.id, item.candidate)}
+                      >
+                        Scorecard <ChevronRight size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="dash-empty">
+            <span className="empty-symbol">
+              <UsersRound size={25} />
+            </span>
+            <h3>Invite your first candidate</h3>
+            <p>Choose a challenge and share a one-attempt access link.</p>
+            <button className="studio-btn quiet" onClick={() => setForm(true)}>
+              Create invitation <ArrowRight size={17} />
+            </button>
+          </div>
+        )}
+      </section>
+      {form && (
+        <CandidateInviteForm
+          close={() => setForm(false)}
+          onCreated={(id) => {
+            setForm(false);
+            void refresh();
+            void showInvite(id);
+          }}
+        />
+      )}
+      {invite && (
+        <InviteDialog
+          drive={invite.drive}
+          invite={invite.recipient}
+          origin={invite.origin}
+          close={() => setInvite(undefined)}
+        />
+      )}
+    </>
+  );
+}
+
+function CandidateInviteForm({
+  close,
+  onCreated,
+}: {
+  close: () => void;
+  onCreated: (id: string) => void;
+}) {
+  const [challenges, setChallenges] = useState<Challenge[]>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    request<Challenge[]>("/admin/challenges")
+      .then((rows) => setChallenges(rows.filter((row) => row.published)))
+      .catch((failure: Error) => setError(failure.message));
+  }, []);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<Drive>("/assessments", {
+        method: "POST",
+        data: Object.fromEntries(values),
+      });
+      onCreated(result.id);
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Invite a candidate" close={close}>
+      <form className="drive-form-fields" onSubmit={create}>
+        <label>
+          Candidate name
+          <input name="name" autoComplete="name" maxLength={80} required />
+        </label>
+        <label>
+          Email address
+          <input
+            name="email"
+            type="email"
+            autoComplete="email"
+            maxLength={254}
+            required
+          />
+        </label>
+        <label>
+          Challenge
+          <select name="challenge_id" required disabled={!challenges?.length}>
+            <option value="">
+              {!challenges
+                ? "Loading published challenges…"
+                : challenges.length
+                  ? "Choose a challenge"
+                  : "No published challenges"}
+            </option>
+            {challenges?.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title} · {item.minutes} min
+              </option>
+            ))}
+          </select>
+        </label>
+        <p>
+          The link is valid immediately for seven days. The assessment timer
+          starts when the candidate begins.
+        </p>
+        <ErrorBox error={error} />
+        <button
+          className="studio-btn accent"
+          disabled={busy || !challenges?.length}
+        >
+          {busy ? "Creating…" : "Create invitation"} <ArrowRight size={17} />
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
 export function PlacementDrives({
   onReview,
 }: {

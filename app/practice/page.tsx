@@ -473,8 +473,9 @@ export default function Page() {
           </p>
           <p>
             Run public tests, attach a failure when useful, and submit the
-            build. A full pass starts an independent debug phase with a
-            controlled regression.
+            build. A full pass introduces a controlled regression. Attach the
+            public failure and explain the mismatch to the assistant before
+            testing a repair.
           </p>
           <p>
             Scorecards include prompt quality (40), improvement (10), build

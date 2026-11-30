@@ -19,10 +19,16 @@ class RunnerError(Exception):
 ADAPTER = "def postprocess(result):\n    return result\n"
 RUN_SLOTS = BoundedSemaphore(3)
 
-def files(source, args, language):
+def files(source, adapter, args, language):
     if language == "javascript":
-        return source + "\nconst result = postprocess(solve(...JSON.parse(" + json.dumps(json.dumps(args)) + ")));\nconsole.log(JSON.stringify(result));\n"
-    return source + "\nimport json as _pl_json\nprint(_pl_json.dumps(postprocess(solve(*_pl_json.loads(" + repr(json.dumps(args)) + "))), allow_nan=False))\n"
+        args_json = json.dumps(json.dumps(args))
+        adapter_fn = json.dumps(adapter + "\nreturn postprocess;")
+        return (source + f"\nconst _pl_result = solve(...JSON.parse({args_json}));\n"
+                f"console.log(JSON.stringify(new Function({adapter_fn})()(_pl_result)));\n")
+    return (source + "\nimport json as _pl_json\n"
+            f"_pl_result = solve(*_pl_json.loads({json.dumps(args)!r}))\n"
+            f"_pl_adapter = {{}}\nexec(compile({adapter!r}, 'adapter.py', 'exec'), _pl_adapter)\n"
+            "print(_pl_json.dumps(_pl_adapter['postprocess'](_pl_result), allow_nan=False))\n")
 
 def initial_adapter(language):
     return "function postprocess(result) {\n  return result;\n}\n" if language == "javascript" else ADAPTER
@@ -125,7 +131,7 @@ def evaluate(code, adapter, cases, language):
         raise RunnerError("No isolated runner is configured. Set JUDGE0_URL or install Docker.")
     def run(case):
         with RUN_SLOTS:
-            output, error = execution(files(code + "\n" + adapter, case["args"], language), language)
+            output, error = execution(files(code, adapter, case["args"], language), language)
         if len(output) > 4096:
             output, error = "", "Output limit exceeded"
         actual = None

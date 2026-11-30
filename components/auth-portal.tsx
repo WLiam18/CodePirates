@@ -149,12 +149,12 @@ export function AuthPortal({
           </h1>
           <p>
             {join
-              ? "Use the unique code from your placement drive invitation."
+              ? "Use the unique code from your assessment invitation."
               : signup
                 ? invitation
                   ? "Create your evaluator account using the email on your invitation."
                   : "Set up your hiring team’s assessment workspace."
-                : "Sign in to manage drives and review assessment results."}
+                : "Sign in to manage assessments and review candidate results."}
           </p>
           {join ? (
             <>
@@ -198,9 +198,9 @@ export function AuthPortal({
                   <strong>{checked.name}</strong>
                   <p>
                     {checked.status === "scheduled"
-                      ? "This drive hasn’t opened yet."
+                      ? "This check-in hasn’t opened yet."
                       : checked.status === "closed"
-                        ? "This drive has closed."
+                        ? "This check-in has closed."
                         : `Your access is open, ${checked.candidate}.`}
                   </p>
                   <dl>
@@ -330,7 +330,7 @@ export function AuthPortal({
           <p>
             {join
               ? "Your hiring team sets the check-in window and the challenge is assigned before you start."
-              : "Schedule a batch, give each candidate their own access, and review the work in one place."}
+              : "Give candidates secure access to an assessment and review the prompts, tests, and repairs behind each score."}
           </p>
         </div>
         <div className="portal-art-footer">

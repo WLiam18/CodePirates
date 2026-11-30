@@ -40,6 +40,7 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS request_limits (id TEXT PRIMARY KEY, until BIGINT NOT NULL, hits INTEGER NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspace_challenges (workspace_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (workspace_id, id))")
         connection.execute("CREATE TABLE IF NOT EXISTS drives (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, opens BIGINT NOT NULL, closes BIGINT NOT NULL, challenges TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS individual_assessments (drive_id TEXT PRIMARY KEY)")
         connection.execute("CREATE INDEX IF NOT EXISTS drives_workspace ON drives (workspace_id, opens)")
         connection.execute("CREATE TABLE IF NOT EXISTS drive_invites (code TEXT PRIMARY KEY, drive_id TEXT NOT NULL, candidate TEXT NOT NULL, challenge_id TEXT NOT NULL, session_id TEXT UNIQUE)")
         connection.execute("CREATE INDEX IF NOT EXISTS drive_invites_drive ON drive_invites (drive_id)")

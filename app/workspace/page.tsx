@@ -12,11 +12,15 @@ import {
   CodeXml,
   Copy,
   LogOut,
+  ListChecks,
   UsersRound,
 } from "lucide-react";
 import { Logo } from "../../components/identity";
 import { Admin, Evaluate } from "../../components/management";
-import { PlacementDrives } from "../../components/placement";
+import {
+  AssessmentInvitations,
+  PlacementDrives,
+} from "../../components/placement";
 import { ErrorBox } from "../../components/ui";
 import {
   request,
@@ -27,9 +31,10 @@ import {
 } from "../../components/types";
 
 const navigation = [
-  { id: "drives", label: "Placement drives", icon: CalendarDays },
+  { id: "assessments", label: "Assessments", icon: ListChecks },
   { id: "challenges", label: "Challenges", icon: CodeXml },
   { id: "scorecards", label: "Scorecards", icon: ChartNoAxesColumn },
+  { id: "drives", label: "Placement drives", icon: CalendarDays },
   { id: "team", label: "Team access", icon: UsersRound },
 ] as const;
 
@@ -41,7 +46,7 @@ export default function WorkspacePage() {
   const [user, setUser] = useState<Account>();
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState<Tab>("drives");
+  const [tab, setTab] = useState<Tab>("assessments");
   const [review, setReview] = useState<Review>();
 
   useEffect(() => {
@@ -52,7 +57,7 @@ export default function WorkspacePage() {
         const account = await request<Account>("/account");
         if (active) {
           setUser(account);
-          setTab(account.role === "admin" ? "drives" : "scorecards");
+          setTab(account.role === "admin" ? "assessments" : "scorecards");
           setError("");
         }
       } catch (failure) {
@@ -176,6 +181,14 @@ export default function WorkspacePage() {
         </header>
         <main className="dashboard-main">
           <ErrorBox error={error} />
+          {administrator && tab === "assessments" && (
+            <AssessmentInvitations
+              onReview={(id, title) => {
+                setReview({ id, title });
+                setTab("scorecards");
+              }}
+            />
+          )}
           {administrator && tab === "drives" && (
             <PlacementDrives
               onReview={(id, title) => {

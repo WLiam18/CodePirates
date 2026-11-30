@@ -43,10 +43,10 @@ def packed_challenge(record):
             "hidden_count": sum(case["hidden"] for case in record["cases"])}
 
 def summary(record):
+    usage = grading.token_metrics(record)
     return {"id": record["id"], "candidate": record["candidate"], "challenge": packed_challenge(record["challenge"]),
             "stage": record["stage"], "deadline": record["deadline"], "started": record["started"], "synthetic": record["synthetic"],
-            "score": grading.score(record), "used": grading.tokens(record),
-            "saved": sum(turn["context"]["saved"] for turn in record["turns"]),
+            "score": grading.score(record), "used": usage["total"], "saved": usage["estimated_saved"], "token_metrics": usage,
             "turn_count": len(record["turns"])}
 
 def view(record, evaluator=False):
@@ -81,7 +81,7 @@ def expire(record):
             return expire(record)
         record["stage"] = "expired"
         record["operation"] = None
-        if not record.get("graded_rubric"):
+        if not record.get("graded_rubric") or record.get("graded_turn_count", 0) < len(record["turns"]):
             record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
             record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
         event(record, "Session expired")
@@ -197,6 +197,10 @@ class Prompt(BaseModel):
     evidence_id: str | None = Field(default=None, max_length=60)
     request_id: str = Field(default="", max_length=64)
 
+class Estimate(Prompt):
+    code: str | None = Field(default=None, max_length=16000)
+    adapter: str | None = Field(default=None, max_length=4000)
+
 class Integrity(BaseModel):
     type: Literal["Tab switched", "Paste detected"]
 
@@ -289,9 +293,10 @@ def read(key: str, access: CandidateKey = None):
 def draft(key: str, payload: Draft, access: CandidateKey = None):
     record = session(key, access)
     writable(record)
+    code = record["code"] if record["stage"] == "debug" else payload.code
     adapter = payload.adapter if record["stage"] == "debug" else record["adapter"]
-    if payload.code != record["code"] or adapter != record["adapter"]:
-        record.update(code=payload.code, adapter=adapter)
+    if code != record["code"] or adapter != record["adapter"]:
+        record.update(code=code, adapter=adapter)
         revision(record, "editor")
         save(record)
     return {"saved": True}
@@ -311,42 +316,49 @@ def selected_evidence(record, evidence_id):
     if not evidence_id:
         return []
     for run in reversed(record["published_runs"]):
+        if run["stage"] != record["stage"]:
+            continue
         for row in run["cases"]:
             if row["id"] == evidence_id and not row["passed"]:
-                return [{key: row[key] for key in ("id", "name", "args", "expected", "actual", "error")}]
+                return [{**{key: row[key] for key in ("id", "name", "args", "expected", "actual", "error")},
+                         "run_id": run["id"], "revision_id": run["revision_id"]}]
     return []
 
 @app.post("/v1/sessions/{key}/estimate")
-def estimate(key: str, payload: Prompt, access: CandidateKey = None):
+def estimate(key: str, payload: Estimate, access: CandidateKey = None):
     record = session(key, access)
+    if record["stage"] == "build" and payload.code is not None:
+        record["code"] = payload.code
+    if record["stage"] == "debug" and payload.adapter is not None:
+        record["adapter"] = payload.adapter
     _, receipt, _ = intelligence.context(record, payload.prompt, selected_evidence(record, payload.evidence_id))
-    return {"context": receipt, "hint": intelligence.prompt_hint(record, payload.prompt)}
+    return {"context": receipt, "hint": intelligence.prompt_hint(record, payload.prompt),
+            "budget": intelligence.budget_quote(record, receipt, grading.tokens(record))}
 
 @app.post("/v1/sessions/{key}/prompt")
 def prompt(key: str, payload: Prompt, access: CandidateKey = None, groq_key: GroqKey = None):
     record = session(key, access)
-    if payload.request_id and any(turn["request_id"] == payload.request_id for turn in record["turns"]):
+    if payload.request_id and any(turn.get("request_id") == payload.request_id for turn in record["turns"]):
         return view(record)
-    if record["stage"] != "build":
-        raise HTTPException(409, "The AI assistant is available during the build stage.")
+    writable(record)
     if not payload.prompt.strip():
         raise HTTPException(422, "Enter a prompt.")
     evidence = selected_evidence(record, payload.evidence_id)
     messages, comparison, _ = intelligence.context(record, payload.prompt, evidence)
-    budget = record["challenge"]["budget"] - grading.tokens(record)
-    reserve = comparison["compact"] + max(32, comparison["compact"] // 10)
-    maximum = min(1400, budget - reserve)
-    if maximum < 128:
+    quote = intelligence.budget_quote(record, comparison, grading.tokens(record))
+    if not quote["can_send"]:
         raise HTTPException(409, "The remaining budget is too small for this request. Shorten the prompt or continue in the editor.")
     lock(record, "prompt")
     try:
-        message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, maximum)
+        message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, quote["completion_cap"])
     except intelligence.AIError as error:
         clear(record)
         raise HTTPException(502, str(error)) from error
+    if record["stage"] == "debug" and len(code) > 4000:
+        message, code = "The proposed adapter exceeded the file limit. Ask for a smaller repair.", ""
     turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,
             "message": message, "code": code, "model": intelligence.MODEL, "usage": usage, "context": comparison,
-            "evidence": evidence, "revision_id": record["revisions"][-1]["id"]}
+            "evidence": evidence, "revision_id": record["revisions"][-1]["id"], "stage": record["stage"]}
     record["turns"].append(turn)
     record["compaction"] = intelligence.distill(record)
     record["operation"] = None
@@ -359,9 +371,11 @@ def apply(key: str, turn_id: str, access: CandidateKey = None):
     record = session(key, access)
     writable(record)
     turn = next((turn for turn in record["turns"] if turn["id"] == turn_id), None)
-    if record["stage"] != "build" or not turn or not turn["code"]:
+    if not turn or not turn["code"] or intelligence.turn_stage(turn) != record["stage"]:
         raise HTTPException(409, "This proposal cannot be applied.")
-    record["code"] = turn["code"]
+    if turn["revision_id"] != record["revisions"][-1]["id"]:
+        raise HTTPException(409, "This proposal is based on an earlier revision. Ask the assistant to update it.")
+    record["adapter" if record["stage"] == "debug" else "code"] = turn["code"]
     new_revision = revision(record, "AI proposal")
     event(record, "Proposal applied", turn_id=turn_id, revision_id=new_revision)
     save(record)
@@ -401,8 +415,15 @@ def submit(key: str, final: bool = False, access: CandidateKey = None):
         record["build_results"] = results
         record["build_revision"] = record["revisions"][-1]["id"]
         if all(row["passed"] for row in results):
+            public_debug = [row for row in cases if row["debug"] and not row["hidden"]]
             adapter = runner.mutated_adapter(record["challenge"])
-            reproduction = run_suite(record, [row for row in cases if row["debug"] and not row["hidden"]], adapter)
+            reproduction = run_suite(record, public_debug, adapter)
+            if not any(not row["passed"] and not row["error"] for row in reproduction):
+                # Some valid solutions serialize to the same result from a different runtime type.
+                fallback = ('return {"result": result};' if record["challenge"]["language"] == "javascript"
+                            else 'return {"result": result}')
+                adapter = runner.mutated_adapter({**record["challenge"], "regression": fallback})
+                reproduction = run_suite(record, public_debug, adapter)
             record["adapter"] = adapter
             record["stage"] = "debug"
             new_revision = revision(record, "Injected regression")
@@ -410,8 +431,6 @@ def submit(key: str, final: bool = False, access: CandidateKey = None):
             log_run(record, reproduction, "Regression reproduced")
         elif final:
             record["stage"] = "complete"
-        if record["stage"] != "build":
-            record["graded_rubric"], record["laya_status"] = grading.rubric_score(record)
     else:
         results = run_suite(record, [row for row in cases if row["debug"]])
         log_run(record, results, "Debug submitted")
@@ -420,6 +439,8 @@ def submit(key: str, final: bool = False, access: CandidateKey = None):
         if all(row["passed"] for row in results) or final:
             record["stage"] = "complete"
     if record["stage"] == "complete":
+        record["graded_rubric"], record["laya_status"] = grading.rubric_score(record)
+        record["graded_turn_count"] = len(record["turns"])
         event(record, "Assessment completed")
     record["operation"] = None
     save(record)

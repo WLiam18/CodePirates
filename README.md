@@ -2,7 +2,7 @@
 
 ## ProofLoop Assessment Studio
 
-ProofLoop runs timed AI-assisted coding assessments. Candidates inspect live Groq proposals, exercise them against public tests, submit for hidden evaluation, then independently repair a deterministic regression. Evaluators can inspect how each prompt, code revision, and test contributed to the score and export the results as an Excel workbook.
+ProofLoop runs timed AI-assisted coding assessments. Candidates inspect live Groq proposals, exercise them against public tests, submit for hidden evaluation, and use AI to diagnose and repair a deterministic regression. Evaluators can inspect how each prompt, code revision, and test contributed to the score and export the results as an Excel workbook.
 
 ### Run locally
 
@@ -26,7 +26,11 @@ Set different random values for `ADMIN_ACCESS_KEY` and `EVALUATOR_ACCESS_KEY` in
 
 Open http://localhost:3000 to create an organization workspace or try a timed practice assessment. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. Open `/practice?mode=legacy` with the configured access keys to review them.
 
-### Placement drives
+### Individual assessments and placement drives
+
+Open **Assessments** to choose a published challenge and invite one candidate. Links and QR codes are valid immediately for seven days. The timer starts on check-in and the same link resumes the existing attempt. Results stay with the inviting workspace.
+
+Use **Placement drives** when hiring teams want to run a scheduled batch:
 
 1. Create a workspace as an administrator. Use **Team access** to generate one-time evaluator invitations. Evaluators can review and export scorecards for their workspace.
 2. Open **Placement drives** and create a drive. Upload an Excel workbook with `Name` and `Email` headers in its first row. `Department` and `Candidate ID` are optional. The workspace provides a downloadable template.
@@ -38,13 +42,13 @@ Open http://localhost:3000 to create an organization workspace or try a timed pr
 1. Validate and publish a challenge containing at least one public case, one hidden case, and one public debug case. Publishing checks the reference and requires a reproducible regression on a public case. Existing candidate sessions keep their published challenge snapshot.
 2. Prompt the assistant, review the code diff, and apply the proposal. Run public cases and attach a specific failure to any refinement prompt. Drafts save to the server. The same browser tab can resume after refresh.
 3. Check submission against all tests. A full pass freezes the build revision and injects the configured regression into the editable postprocessor. The debug suite includes regression and ordinary behavior checks.
-4. Repair the regression independently and submit. The evaluator can inspect both checkpoints, adjustment history, test results, and token receipts.
+4. Attach the reproduced public failure to a debug prompt, describe the mismatch, inspect the proposed adapter repair, and resubmit. The passing solution is frozen during debugging. The evaluator can inspect both checkpoints, prompt evidence, adjustment history, test results, and token receipts.
 
 ### Scoring and token accounting
 
-Laya is installed via `pip install laya` and runs the `convaiinnovations/laya` decision checkpoint locally by default. It grades anchored criteria for Prompt Quality (40) and Prompt Improvement (10). Unavailable or low-confidence decisions use a visible provisional rule-based score and flag evaluator review. Evaluator adjustments record their reason and original points. Weighted test pass fractions determine Build Tests (30) and Debug Tests (20).
+Laya runs the `convaiinnovations/laya` decision checkpoint locally. A final evaluation submits the initial build prompt and a distinct follow-up selected from build or debug. Evidence records cite the evaluated prompt and its attached public run and revision. Unavailable, low-confidence, abstaining, or conflicting decisions get a provisional rule-based score and an evaluator review flag. Reviewers can compare the model suggestion with the provisional points. The confidence threshold is an operational review rule. Evaluator adjustments retain the original points. Prompt Quality is worth 40, Prompt Improvement 10, Build Tests 30, and Debug Tests 20. Test components use weighted pass fractions.
 
-The original prompt transcript and code revisions remain in storage. The compact model context includes canonical instructions, current code, attached public evidence, recent turns with concise diffs, and a rolling checkpoint of prior requirements and failures. Preflight counts are estimates. Usage receipts and the cumulative meter use Groq-reported input and completion tokens. The gap between full-history and compact estimates is input context avoided. A session can continue editing and testing after AI budget exhaustion.
+The original prompt transcript and code revisions remain in storage. The compact context includes canonical instructions, the editable file, selected public evidence, recent diffs, and a rolling checkpoint of prior requirements and failures. A local GPT-OSS Harmony tokenizer estimates context before each call. The server reserves input headroom, taking observed provider overhead into account, and caps completion tokens against the remaining budget. The settled budget always uses actual Groq input and completion counts. Cached input and reasoning tokens are subsets of their respective counts. Groq’s prompt framing can differ from local estimates, so any overage stays visible and further requests are blocked. The estimated full-history comparison adds the locally measured context difference to actual usage, assuming the same output length, without sending a second request. Laya grading consumes zero Groq tokens. Candidates can continue editing and testing after the AI budget is exhausted.
 
 ### Hosting
 
