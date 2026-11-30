@@ -21,6 +21,7 @@ import {
   AssessmentInvitations,
   PlacementDrives,
 } from "../../components/placement";
+import { AccountAvatar, AccountProfile } from "../../components/profile";
 import { ErrorBox } from "../../components/ui";
 import {
   request,
@@ -36,6 +37,7 @@ const navigation = [
   { id: "scorecards", label: "Scorecards", icon: ChartNoAxesColumn },
   { id: "drives", label: "Placement drives", icon: CalendarDays },
   { id: "team", label: "Team access", icon: UsersRound },
+  { id: "profile", label: "Profile", icon: CircleUserRound },
 ] as const;
 
 type Tab = (typeof navigation)[number]["id"];
@@ -112,13 +114,6 @@ export default function WorkspacePage() {
       </main>
     );
   const administrator = user.role === "admin";
-  const initials = user.name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
 
   return (
     <div className="dashboard">
@@ -133,7 +128,12 @@ export default function WorkspacePage() {
         </div>
         <nav aria-label="Hiring workspace">
           {navigation
-            .filter((item) => administrator || item.id === "scorecards")
+            .filter(
+              (item) =>
+                administrator ||
+                item.id === "scorecards" ||
+                item.id === "profile",
+            )
             .map(({ id, icon: Icon, label }) => (
               <button
                 key={id}
@@ -153,7 +153,7 @@ export default function WorkspacePage() {
             <CodeXml size={17} /> Try an assessment <ArrowUpRight size={13} />
           </Link>
           <div className="dash-identity">
-            <span className="dash-avatar">{initials}</span>
+            <AccountAvatar name={user.name} avatar={user.avatar} />
             <div>
               <strong>{user.name}</strong>
               <small>{administrator ? "Administrator" : "Evaluator"}</small>
@@ -215,6 +215,9 @@ export default function WorkspacePage() {
             </>
           )}
           {administrator && tab === "team" && <Team />}
+          {tab === "profile" && (
+            <AccountProfile account={user} onSave={setUser} />
+          )}
         </main>
       </div>
     </div>

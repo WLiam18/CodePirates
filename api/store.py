@@ -35,6 +35,7 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, role TEXT NOT NULL, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS account_profiles (user_id TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS account_sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires BIGINT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS team_invitations (token TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, email TEXT NOT NULL, expires BIGINT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS request_limits (id TEXT PRIMARY KEY, until BIGINT NOT NULL, hits INTEGER NOT NULL)")

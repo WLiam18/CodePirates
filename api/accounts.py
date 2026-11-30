@@ -4,7 +4,7 @@ import re
 import secrets
 import time
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pwdlib import PasswordHash
@@ -73,9 +73,12 @@ class Invitation(BaseModel):
     email: str = Field(max_length=254)
     email_format = field_validator("email")(normalized_email)
 
+class AvatarPreference(BaseModel):
+    avatar: Literal["round-glasses", "beanie", "curly", "headphones", "fringe", "ponytail", "wavy", "star-glasses"] | None
+
 
 def user_view(row):
-    return dict(zip(("id", "name", "email", "role", "workspace_id", "workspace"), row))
+    return dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar"), row))
 
 
 def current(request):
@@ -84,9 +87,10 @@ def current(request):
         return None
     with db() as connection:
         row = connection.execute(sql("""
-            SELECT u.id, u.name, u.email, u.role, w.id, w.name
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar
             FROM account_sessions s JOIN users u ON u.id = s.user_id
             JOIN workspaces w ON w.id = u.workspace_id
+            LEFT JOIN account_profiles p ON p.user_id = u.id
             WHERE s.token = ? AND s.expires > ?
         """), (digest(token), int(time.time()))).fetchone()
     return user_view(row) if row else None
@@ -146,7 +150,7 @@ def signup(payload: Signup, request: Request, response: Response):
         if not inserted:
             raise HTTPException(409, "This email already has an account. Sign in to continue.")
         issue(connection, request, response, user_id)
-    return user_view((user_id, payload.name, payload.email, role, workspace_id, workspace))
+    return user_view((user_id, payload.name, payload.email, role, workspace_id, workspace, None))
 
 
 @router.post("/account/login")
@@ -154,8 +158,9 @@ def login(payload: Login, request: Request, response: Response):
     limit(request, "login", 20)
     with db() as connection:
         row = connection.execute(sql("""
-            SELECT u.id, u.name, u.email, u.role, w.id, w.name, u.password_hash
-            FROM users u JOIN workspaces w ON w.id = u.workspace_id WHERE u.email = ?
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, u.password_hash
+            FROM users u JOIN workspaces w ON w.id = u.workspace_id
+            LEFT JOIN account_profiles p ON p.user_id = u.id WHERE u.email = ?
         """), (payload.email,)).fetchone()
     valid = PASSWORDS.verify(payload.password, row[-1] if row else DUMMY_PASSWORD)
     if not row or not valid:
@@ -168,6 +173,20 @@ def login(payload: Login, request: Request, response: Response):
 @router.get("/account")
 def profile(request: Request):
     return require(request)
+
+
+@router.put("/account/avatar")
+def set_avatar(payload: AvatarPreference, request: Request):
+    user = require(request)
+    with db() as connection:
+        if payload.avatar is None:
+            connection.execute(sql("DELETE FROM account_profiles WHERE user_id = ?"), (user["id"],))
+        else:
+            connection.execute(sql("""
+                INSERT INTO account_profiles (user_id, avatar) VALUES (?, ?)
+                ON CONFLICT (user_id) DO UPDATE SET avatar = excluded.avatar
+            """), (user["id"], payload.avatar))
+    return {**user, "avatar": payload.avatar}
 
 
 @router.post("/account/logout", status_code=204)

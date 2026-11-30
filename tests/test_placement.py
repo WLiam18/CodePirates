@@ -153,3 +153,25 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["session"]["candidate"], "Direct Candidate")
         self.assertEqual(self.owner.get("/v1/evaluation").json()[0]["id"], result.json()["session"]["id"])
+
+    def test_profile_avatar_survives_sign_in_and_stays_account_scoped(self):
+        endpoint = "/v1/account/avatar"
+        self.assertIsNone(self.owner.get("/v1/account").json()["avatar"])
+        self.assertEqual(self.client().put(endpoint, json={"avatar": "beanie"}).status_code, 401)
+        self.assertEqual(self.owner.put(endpoint, json={"avatar": "https://other.example/avatar"}).status_code, 422)
+        chosen = self.owner.put(endpoint, json={"avatar": "beanie"})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(chosen.json()["avatar"], "beanie")
+
+        invitation = self.owner.post("/v1/team/invitations", json={"email": "avatar-reviewer@example.test"}).json()
+        reviewer = self.client()
+        registered = self.signup(reviewer, "avatar-reviewer@example.test", invitation=invitation["token"])
+        self.assertIsNone(registered.json()["avatar"])
+        self.assertEqual(reviewer.put(endpoint, json={"avatar": "star-glasses"}).json()["avatar"], "star-glasses")
+        self.assertEqual(self.owner.get("/v1/account").json()["avatar"], "beanie")
+
+        self.assertEqual(self.owner.post("/v1/account/logout").status_code, 204)
+        restored = self.owner.post("/v1/account/login", json={"email": "owner@example.test", "password": self.password})
+        self.assertEqual(restored.json()["avatar"], "beanie")
+        self.assertIsNone(self.owner.put(endpoint, json={"avatar": None}).json()["avatar"])
+        self.assertIsNone(self.owner.get("/v1/account").json()["avatar"])

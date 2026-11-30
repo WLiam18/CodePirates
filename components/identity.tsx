@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Heart } from "lucide-react";
 
 export function Logo() {
   return (
@@ -20,7 +20,10 @@ export function StudioFooter() {
   return (
     <footer className="studio-footer studio-width">
       <Logo />
-      <span>Assessment software for technical hiring.</span>
+      <span className="studio-credit">
+        <Heart size={15} aria-hidden="true" /> Made with love at Hexaware by
+        Team Codepirates
+      </span>
       <Link href="/join">
         Candidate check-in <ArrowUpRight size={15} />
       </Link>

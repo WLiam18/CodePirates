@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowDownToLine,
@@ -203,9 +204,14 @@ export function AssessmentInvitations({
           </div>
         ) : (
           <div className="dash-empty">
-            <span className="empty-symbol">
-              <UsersRound size={25} />
-            </span>
+            <Image
+              className="assessment-empty-doodle"
+              src="/doodles/bug.webp"
+              width={69}
+              height={56}
+              alt=""
+              unoptimized
+            />
             <h3>Invite your first candidate</h3>
             <p>Choose a challenge and share a one-attempt access link.</p>
             <button className="studio-btn quiet" onClick={() => setForm(true)}>

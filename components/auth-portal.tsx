@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -318,6 +319,14 @@ export function AuthPortal({
         <div className="portal-art-orbit orbit-first" />
         <div className="portal-art-orbit orbit-second" />
         <div className="portal-art-orbit orbit-third" />
+        <Image
+          className="portal-doodle"
+          src="/doodles/portal.webp"
+          width={229}
+          height={153}
+          alt=""
+          unoptimized
+        />
         <span className="portal-art-icon">
           {join ? <ScanLine size={36} /> : <CalendarDays size={36} />}
         </span>

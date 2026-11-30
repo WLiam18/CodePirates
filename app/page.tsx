@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import {
   ArrowDown,
   ArrowRight,
@@ -6,6 +7,7 @@ import {
   Bug,
   CalendarDays,
   Check,
+  ChevronDown,
   CodeXml,
   GitBranch,
   LayoutGrid,
@@ -33,6 +35,48 @@ const workflow = [
   },
 ];
 
+const questions = [
+  {
+    title: "Why assess how someone prompts AI?",
+    answer:
+      "A good prompt gives the assistant a problem it can act on and a result the developer can check. We look for clear constraints, useful examples, and follow-up prompts that respond to what actually happened.",
+  },
+  {
+    title: "Where do algorithm practice and coding puzzles fit?",
+    answer:
+      "Coding puzzles help build fluency with algorithms and data structures. ProofLoop assesses the everyday skill of guiding an assistant, checking its work, and explaining a repair when a test fails.",
+  },
+  {
+    title: "Is this like HackerRank’s Chakra?",
+    answer:
+      "HackerRank describes Chakra as an AI interviewer that can include hands-on coding tasks. ProofLoop focuses on a timed coding exercise with a shared token budget, a reproducible debugging round, and a scorecard hiring teams can trace back to the work.",
+    source: {
+      url: "https://support.hackerrank.com/articles/6908366644-introduction-to-ai-interviewer",
+      label: "HackerRank’s introduction to Chakra",
+    },
+  },
+  {
+    title: "Why does a bug appear after the tests pass?",
+    answer:
+      "That’s the start of the debug round. The passing solution is held fixed while a small change breaks a public case. Candidates inspect the mismatch, tell the assistant what went wrong, and run the tests again after the repair.",
+  },
+  {
+    title: "Does using fewer tokens earn a higher score?",
+    answer:
+      "The meter helps candidates plan what to ask next. The score awards points for prompt quality, how prompts improve, and the results of the build and debug tests.",
+  },
+  {
+    title: "Can an evaluator see why points were awarded?",
+    answer:
+      "Yes. The scorecard connects rubric decisions to candidate prompts and test evidence. It flags uncertain prompt grades for a reviewer, who can adjust points and record the reason.",
+  },
+  {
+    title: "Do I need an AI key to try ProofLoop?",
+    answer:
+      "You can open the practice challenge, write code, and run tests right away. For live AI assistance, add a Groq key in Provider settings if your assessment host hasn’t configured one.",
+  },
+];
+
 export default function LandingPage() {
   return (
     <div className="public-site">
@@ -41,6 +85,7 @@ export default function LandingPage() {
         <nav aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#scorecard">Scoring</a>
+          <a href="#faq">FAQ</a>
           <Link href="/join">Candidate check-in</Link>
         </nav>
         <div className="studio-header-actions">
@@ -63,6 +108,14 @@ export default function LandingPage() {
               <br />
               developers <em>work.</em>
             </h1>
+            <Image
+              className="landing-spark"
+              src="/doodles/spark.webp"
+              width={104}
+              height={68}
+              alt=""
+              unoptimized
+            />
             <p className="hero-description">
               Assess how candidates guide AI, verify its code, and troubleshoot
               a bug under a real token budget.
@@ -214,6 +267,31 @@ export default function LandingPage() {
             ))}
           </dl>
         </section>
+        <section
+          className="studio-perspective"
+          aria-labelledby="perspective-heading"
+        >
+          <div className="perspective-copy">
+            <p className="studio-kicker">
+              <span /> Why we built it
+            </p>
+            <h2 id="perspective-heading">How engineers work with AI</h2>
+            <p>
+              Getting a draft is quick. The work is making the request precise,
+              checking the edge cases, and explaining the fix when something
+              goes wrong. Those are the decisions ProofLoop lets hiring teams
+              see.
+            </p>
+          </div>
+          <Image
+            className="perspective-art"
+            src="/doodles/workbench.webp"
+            width={470}
+            height={300}
+            alt=""
+            unoptimized
+          />
+        </section>
         <section className="landing-checkin">
           <div className="landing-checkin-icon">
             <CalendarDays size={27} />
@@ -226,9 +304,46 @@ export default function LandingPage() {
               check-in for the entire batch on your schedule.
             </p>
           </div>
-          <Link className="studio-btn dark" href="/sign-in">
+          <Link className="studio-btn dark" href="/workspace">
             Open hiring workspace <ArrowRight size={17} />
           </Link>
+        </section>
+        <section className="studio-faq" id="faq" aria-labelledby="faq-heading">
+          <div className="faq-intro">
+            <p className="studio-kicker">
+              <span /> FAQ
+            </p>
+            <h2 id="faq-heading">A few good questions.</h2>
+            <Image
+              src="/doodles/bug.webp"
+              width={138}
+              height={112}
+              alt=""
+              unoptimized
+            />
+          </div>
+          <div className="faq-list">
+            {questions.map(({ title, answer, source }) => (
+              <details key={title}>
+                <summary>
+                  {title}
+                  <ChevronDown aria-hidden="true" size={19} />
+                </summary>
+                <p>
+                  {answer}
+                  {source && (
+                    <>
+                      {" "}
+                      <a href={source.url} target="_blank" rel="noreferrer">
+                        {source.label}{" "}
+                        <ArrowUpRight aria-hidden="true" size={12} />
+                      </a>
+                    </>
+                  )}
+                </p>
+              </details>
+            ))}
+          </div>
         </section>
       </main>
       <StudioFooter />

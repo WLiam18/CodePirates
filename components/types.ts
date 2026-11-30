@@ -146,6 +146,15 @@ export type Session = Omit<Summary, "saved" | "token_metrics"> & {
 export type ReviewedSession = Omit<Session, "turns"> &
   Pick<Summary, "saved" | "token_metrics"> & { turns: ReviewedTurn[] };
 export type Credentials = { id: string; access: string };
+export type AvatarId =
+  | "round-glasses"
+  | "beanie"
+  | "curly"
+  | "headphones"
+  | "fringe"
+  | "ponytail"
+  | "wavy"
+  | "star-glasses";
 export type Account = {
   id: string;
   name: string;
@@ -153,6 +162,7 @@ export type Account = {
   role: "admin" | "evaluator";
   workspace_id: string;
   workspace: string;
+  avatar?: AvatarId | null;
 };
 export type Estimate = {
   context: Pick<Context, "compact">;
