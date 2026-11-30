@@ -120,7 +120,7 @@ export const guides: Guide[] = [
         examples: [
           {
             label: "Earlier conversation",
-            text: "Asked to remove repeats. Sorting was proposed. A public check showed that sorting changes the order: ['z', 'a', 'z'] became ['a', 'z'].",
+            text: "The request was to remove repeats and keep first appearance order. A proposal sorted ['z', 'a', 'z'] into ['a', 'z']. The public test expected ['z', 'a'].",
           },
           {
             label: "Compact checkpoint",
