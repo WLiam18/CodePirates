@@ -29,7 +29,7 @@ export const guides: Guide[] = [
     sections: [
       {
         id: "the-brief",
-        title: "Write a brief the assistant can act on",
+        title: "Write an actionable brief",
         paragraphs: [
           "Name the function or part of the code, say what it should return or change, and include the rule that would be easiest to misread. A short example can carry more information than a paragraph of adjectives.",
         ],
@@ -50,7 +50,7 @@ export const guides: Guide[] = [
       },
       {
         id: "work-an-example",
-        title: "Make the expected result visible",
+        title: "Show the expected result",
         paragraphs: [
           "Here the goal sounds simple. The tricky part is handling blank names while preserving the spelling and spacing of every other name.",
         ],
@@ -113,7 +113,7 @@ export const guides: Guide[] = [
       },
       {
         id: "see-the-difference",
-        title: "Follow a decision through compaction",
+        title: "See a compact example",
         paragraphs: [
           "Imagine that three earlier turns discussed duplicate tags. The checkpoint can retain the chosen rule and the evidence that led to it.",
         ],
@@ -130,7 +130,7 @@ export const guides: Guide[] = [
       },
       {
         id: "keep-key-details",
-        title: "Carry forward anything critical",
+        title: "Carry forward key details",
         paragraphs: [
           "ProofLoop estimates both the compact request and the full-history version and uses the smaller one. The original transcript and code revisions remain available for review. A checkpoint is selective, so restate an essential invariant in your next prompt if the change depends on it.",
         ],
@@ -208,7 +208,7 @@ export const guides: Guide[] = [
       },
       {
         id: "choose-tests",
-        title: "Choose tests that can fail for a reason",
+        title: "Pick tests that catch mistakes",
         paragraphs: [
           "Combine a normal case with a boundary or counterexample. For a stable ranking, two items with different scores test sorting direction. Two tied items in reverse alphabetical order test whether the original order survives.",
         ],
@@ -225,7 +225,7 @@ export const guides: Guide[] = [
       },
       {
         id: "use-the-test-results",
-        title: "Use public and hidden tests well",
+        title: "Use public and hidden tests",
         paragraphs: [
           "Public tests expose the inputs and results you can use to diagnose failures. Hidden tests evaluate the same task on unseen cases when you submit. If a submission fails, use the brief to reason about a missing boundary case and reproduce it with an example you can inspect.",
         ],
@@ -250,7 +250,7 @@ export const guides: Guide[] = [
     sections: [
       {
         id: "read-the-meter",
-        title: "Read the estimate and the receipt",
+        title: "Read estimates and receipts",
         paragraphs: [
           "ProofLoop shows an input estimate before you send. It estimates the request context and reserves room for the response. After the call, the budget uses the provider’s reported input and output counts. A short prompt can still produce a larger request when the current file and evidence are included.",
         ],
@@ -274,7 +274,7 @@ export const guides: Guide[] = [
       },
       {
         id: "when-the-budget-is-low",
-        title: "Plan the next move when the budget is low",
+        title: "When the budget is low",
         paragraphs: [
           "Run the public tests and pick the failure that will tell you the most. You can continue editing and running tests after the AI budget is spent. Save the next AI request for the point where its answer changes your decision.",
         ],
@@ -299,7 +299,7 @@ export const guides: Guide[] = [
     sections: [
       {
         id: "capture-what-changed",
-        title: "Say what changed since the first request",
+        title: "Say what changed",
         paragraphs: [
           "Start with an observation from the latest run or diff. A test name, a small input, or an unexpected return value gives the assistant a concrete reason to revise its proposal.",
         ],
@@ -316,14 +316,14 @@ export const guides: Guide[] = [
       },
       {
         id: "change-one-thing",
-        title: "Make one useful revision at a time",
+        title: "Make one change at a time",
         paragraphs: [
           "Ask for the smallest change that can address the observed issue. Review its diff and run your checks against that revision. If several things move at once, a green result tells you less about which change mattered.",
         ],
       },
       {
         id: "show-your-reasoning",
-        title: "Leave a trail someone can follow",
+        title: "Make your reasoning visible",
         paragraphs: [
           "ProofLoop reviews prompt quality, improvement across prompts, and the build and debug test outcomes. A good trail connects the original request, the evidence from a run, and the edit you asked for next. Focus on making that connection visible in your own words.",
         ],
