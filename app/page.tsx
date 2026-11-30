@@ -1,15 +1,22 @@
 import Link from "next/link";
-import Image from "next/image";
 import {
-  ArrowDown,
   ArrowRight,
   ArrowUpRight,
-  CalendarDays,
+  BookOpen,
+  Check,
   ChevronDown,
+  Flag,
+  Heart,
 } from "lucide-react";
-import { Logo, StudioFooter } from "../components/identity";
+import { Logo } from "../components/identity";
+import { AssessmentMock } from "../components/home/assessment-mock";
 import { AssessmentWalkthrough } from "../components/home/assessment-walkthrough";
-import { ProofBuddy } from "../components/home/proof-buddy";
+import { HeroScene } from "../components/home/hero-scene";
+import { HomeNav } from "../components/home/home-nav";
+import { practiceLinks } from "../components/home/home-links";
+import { ProofSprite } from "../components/home/proof-sprite";
+import { SampleScorecard } from "../components/home/sample-scorecard";
+import { sampleSteps } from "../components/home/sample-assessment";
 import { HomeScrollMotion } from "../components/home/scroll-motion";
 import "./home.css";
 
@@ -23,15 +30,6 @@ const questions = [
     title: "Where do algorithm practice and coding puzzles fit?",
     answer:
       "Coding puzzles help build fluency with algorithms and data structures. ProofLoop assesses the everyday skill of guiding an assistant, checking its work, and explaining a repair when a test fails.",
-  },
-  {
-    title: "Is this like HackerRank’s Chakra?",
-    answer:
-      "HackerRank describes Chakra as an AI interviewer that can include hands-on coding tasks. ProofLoop focuses on a timed coding exercise with a shared token budget, a reproducible debugging round, and a scorecard hiring teams can trace back to the work.",
-    source: {
-      url: "https://support.hackerrank.com/articles/6908366644-introduction-to-ai-interviewer",
-      label: "HackerRank’s Chakra guide",
-    },
   },
   {
     title: "Why does a bug appear after the tests pass?",
@@ -48,19 +46,85 @@ const questions = [
     answer:
       "Yes. The scorecard connects rubric decisions to candidate prompts and test evidence. It flags uncertain prompt grades for a reviewer, who can adjust points and record the reason.",
   },
+];
+
+const reasons = [
   {
-    title: "Do I need an AI key to try ProofLoop?",
-    answer:
-      "You can open the practice challenge, write code, and run tests right away. For live AI assistance, add a Groq key in Provider settings if your assessment host hasn’t configured one.",
+    title: "Write a precise prompt",
+    description:
+      "Give the assistant a clear goal, the inputs, and a result you can check.",
+  },
+  {
+    title: "Check the edge cases",
+    description:
+      "Run the tests and look at boundary values before trusting the draft.",
+  },
+  {
+    title: "Explain the fix",
+    description:
+      "Trace the failure, describe what broke, and ask for a focused repair.",
   },
 ];
 
-const score = [
-  ["Prompt quality", 40],
-  ["Prompt improvement", 10],
-  ["Build tests", 30],
-  ["Debug tests", 20],
-] as const;
+const driveSteps = [
+  {
+    title: "Import a roster",
+    description: "Upload an Excel file with candidate details.",
+  },
+  {
+    title: "Assign challenges",
+    description: "Choose a challenge pool for the batch.",
+  },
+  {
+    title: "Candidates check in",
+    description: "Open access at the scheduled time.",
+  },
+  {
+    title: "Review scorecards",
+    description: "See each candidate’s prompts and tests.",
+  },
+];
+
+const practice = [
+  {
+    ...practiceLinks[1],
+    icon: BookOpen,
+    description:
+      "Read illustrated guides to better prompts, debugging, and token budgets.",
+  },
+  {
+    ...practiceLinks[0],
+    icon: Flag,
+    description:
+      "Take a solo practice lap or race a friend to find the better prompt.",
+  },
+];
+
+const footerLinks = [
+  {
+    heading: "Product",
+    links: [
+      { label: "How it works", href: "#workflow" },
+      { label: "Scoring", href: "#scorecard" },
+      { label: "Placement drives", href: "#placement-drives" },
+    ],
+  },
+  {
+    heading: "Practice",
+    links: [
+      ...practiceLinks,
+      { label: "Sample assessment", href: "/assessments" },
+    ],
+  },
+  {
+    heading: "Company",
+    links: [
+      { label: "Hiring workspace", href: "/workspace" },
+      { label: "Sign in", href: "/sign-in" },
+      { label: "Candidate check-in", href: "/join" },
+    ],
+  },
+];
 
 export default function LandingPage() {
   return (
@@ -68,245 +132,247 @@ export default function LandingPage() {
       <a className="home-skip" href="#home-main">
         Skip to content
       </a>
-      <header className="studio-header studio-home-header studio-width">
-        <Logo />
-        <nav aria-label="Main navigation">
-          <a href="#workflow">How it works</a>
-          <a href="#scorecard">Scoring</a>
-          <Link href="/games">Game modes</Link>
-          <Link href="/labs">PromptProof Labs</Link>
-          <Link href="/join">Candidate check-in</Link>
-        </nav>
-        <div className="studio-header-actions">
-          <Link className="studio-signin" href="/sign-in">
-            Sign in
-          </Link>
-          <Link className="studio-btn dark" href="/sign-up">
-            Get started <ArrowUpRight size={16} />
-          </Link>
-        </div>
-      </header>
-      <main id="home-main" className="studio-width">
+      <HomeNav />
+      <main id="home-main" tabIndex={-1}>
         <HomeScrollMotion />
         <section className="home-hero" aria-labelledby="hero-heading">
-          <div className="home-hero-copy">
-            <h1 id="hero-heading">
-              See how
-              <br />
-              developers work.
-            </h1>
-            <p>
-              See how candidates prompt AI, test its code, and debug under a
-              real token budget.
-            </p>
-            <div className="home-hero-actions">
-              <Link className="studio-btn accent" href="/assessments">
-                Try an assessment <ArrowRight size={18} />
-              </Link>
-              <Link className="studio-btn quiet" href="/sign-up">
-                Create a workspace <ArrowUpRight size={16} />
-              </Link>
-            </div>
-            <div className="landing-mobile-nav">
-              <Link href="/games">
-                Game modes <ArrowUpRight size={14} />
-              </Link>
-              <Link href="/labs">
-                PromptProof Labs <ArrowUpRight size={14} />
-              </Link>
+          <div className="home-hero-stage">
+            <HeroScene />
+            <div className="home-hero-copy">
+              <p className="home-eyebrow">AI-assisted coding assessments</p>
+              <h1 id="hero-heading">
+                See how <br />
+                developers work.
+              </h1>
+              <p className="home-hero-lede">
+                See how candidates prompt AI, test its code, and debug under a
+                real token budget.
+              </p>
+              <div className="home-hero-actions">
+                <Link className="studio-btn accent" href="/sign-up">
+                  Create a workspace{" "}
+                  <ArrowUpRight size={17} aria-hidden="true" />
+                </Link>
+                <Link className="studio-btn quiet" href="/assessments">
+                  Try a sample assessment{" "}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+              </div>
+              <ul className="home-hero-chips" aria-label="Assessment features">
+                {[
+                  "Public + hidden tests",
+                  "Live token budget",
+                  "Explainable scoring",
+                ].map((label) => (
+                  <li key={label}>
+                    <Check size={14} aria-hidden="true" /> {label}
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
-          <ProofBuddy />
+          <div className="home-preview" data-home-preview inert>
+            <AssessmentMock step={sampleSteps[1]} />
+          </div>
         </section>
 
-        <div className="home-hero-rail">
-          <span>
-            Public and hidden tests <i aria-hidden="true" /> Explainable prompt
-            scoring
-          </span>
-          <a href="#workflow">
-            See how it works <ArrowDown size={17} />
-          </a>
-        </div>
+        <section
+          className="home-width home-section home-why"
+          aria-labelledby="why-heading"
+        >
+          <div className="home-heading" data-home-reveal>
+            <h2 id="why-heading">How engineers work with AI</h2>
+            <p>
+              Getting a draft is quick. ProofLoop lets hiring teams see the
+              decisions that follow.
+            </p>
+          </div>
+          <ol className="home-reasons">
+            {reasons.map(({ title, description }, index) => (
+              <li
+                key={title}
+                data-home-reveal
+                style={{ animationDelay: index * 70 + "ms" }}
+              >
+                <ProofSprite id="tile" />
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
 
         <section
-          className="home-workflow"
+          className="home-width home-section"
           id="workflow"
           aria-labelledby="workflow-heading"
-          data-home-reveal
         >
-          <header className="home-section-head">
-            <h2 id="workflow-heading">Follow an assessment</h2>
+          <div className="home-heading" data-home-reveal>
+            <h2 id="workflow-heading">How it works</h2>
             <p>
               Walk through a prompt, the evidence from a test run, and the
               repair that follows.
             </p>
-          </header>
+          </div>
           <AssessmentWalkthrough />
         </section>
 
         <section
-          className="home-scorecard"
+          className="home-width home-section"
           id="scorecard"
           aria-labelledby="scoring-heading"
-          data-home-reveal
         >
-          <div className="home-score-copy">
-            <h2 id="scoring-heading">See where the score came from</h2>
+          <div className="home-heading" data-home-reveal>
+            <h2 id="scoring-heading">Scoring</h2>
             <p>
-              Groq generates code. Laya evaluates prompt evidence locally and
-              flags uncertain judgments for review. An isolated runner supplies
-              the test results.
+              See where the score came from. AI drafts code, a rubric grades
+              prompts, and tests run in an isolated sandbox. Uncertain grades go
+              to a human reviewer.
             </p>
           </div>
-          <div className="home-score-sheet">
-            <div className="home-score-total">
-              <strong>100</strong>
-              <span>points across four criteria</span>
-            </div>
-            <dl>
-              {score.map(([label, points]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>
-                    <span className="home-score-track" aria-hidden="true">
-                      <i style={{ scale: String(points / 40) + " 1" }} />
-                    </span>
-                    <b>{points}</b>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+          <SampleScorecard />
+          <p className="home-footnote">
+            Code drafting uses Groq. Local prompt grading uses Laya when
+            available.
+          </p>
         </section>
 
         <section
-          className="home-learn"
-          aria-labelledby="home-learn-title"
-          data-home-reveal
+          className="home-width home-section"
+          id="placement-drives"
+          aria-labelledby="placement-heading"
         >
-          <header className="home-section-head">
-            <h2 id="home-learn-title">Get better at the work</h2>
-            <p>Learn a technique, then put it to use in a prompt race.</p>
-          </header>
-          <div className="home-learn-grid">
-            <Link href="/labs" className="home-learn-link home-learn-labs">
-              <Image
-                src="/labs/notebook.webp"
-                width={1080}
-                height={720}
-                alt=""
-                unoptimized
-              />
-              <div>
-                <h3>PromptProof Labs</h3>
-                <p>
-                  Read illustrated guides to better prompts, debugging, and
-                  token budgets.
-                </p>
-              </div>
-              <ArrowUpRight size={21} aria-hidden="true" />
-            </Link>
-            <Link href="/games" className="home-learn-link home-learn-race">
-              <Image
-                src="/game/solstice/course.webp"
-                width={1200}
-                height={765}
-                alt=""
-                unoptimized
-              />
-              <div>
-                <h3>Prompt Circuit</h3>
-                <p>
-                  Take a solo practice lap or race a friend to find the better
-                  prompt.
-                </p>
-              </div>
-              <ArrowUpRight size={21} aria-hidden="true" />
-            </Link>
-          </div>
-        </section>
-
-        <section
-          className="home-perspective"
-          aria-labelledby="perspective-heading"
-          data-home-reveal
-        >
-          <div>
-            <h2 id="perspective-heading">How engineers work with AI</h2>
-            <p>
-              Getting a draft is quick. The work is making the request precise,
-              checking the edge cases, and explaining the fix when something
-              goes wrong. Those are the decisions ProofLoop lets hiring teams
-              see.
-            </p>
-          </div>
-          <Image
-            src="/doodles/workbench.webp"
-            width={470}
-            height={300}
-            alt=""
-            unoptimized
-          />
-        </section>
-
-        <section
-          className="home-placement"
-          aria-labelledby="home-placement-title"
-        >
-          <CalendarDays size={24} aria-hidden="true" />
-          <div>
-            <h2 id="home-placement-title">Placement drives</h2>
+          <div className="home-heading" data-home-reveal>
+            <h2 id="placement-heading">Placement drives</h2>
             <p>
               Import an Excel roster, assign challenges from a pool, and
               schedule check-in for the batch.
             </p>
           </div>
-          <Link href="/workspace">
-            Open hiring workspace <ArrowRight size={17} />
+          <ol className="home-drive-steps">
+            {driveSteps.map(({ title, description }, index) => (
+              <li
+                key={title}
+                data-home-reveal
+                style={{ animationDelay: index * 70 + "ms" }}
+              >
+                <span aria-hidden="true">{index + 1}</span>
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </li>
+            ))}
+          </ol>
+          <Link className="home-text-link" href="/workspace">
+            Open hiring workspace <ArrowRight size={17} aria-hidden="true" />
           </Link>
         </section>
 
         <section
-          className="home-faq"
+          className="home-width home-section"
+          aria-labelledby="practice-heading"
+        >
+          <div className="home-practice" data-home-reveal>
+            <div className="home-practice-intro">
+              <p className="home-eyebrow">For candidates</p>
+              <h2 id="practice-heading">Get better at the work</h2>
+              <p>Learn a technique, then put it to use in a prompt race.</p>
+            </div>
+            {practice.map(({ label, href, icon: Icon, description }) => (
+              <Link className="home-practice-link" key={href} href={href}>
+                <span>
+                  <Icon size={19} aria-hidden="true" />
+                  <strong>{label}</strong>
+                  <ArrowUpRight size={16} aria-hidden="true" />
+                </span>
+                <p>{description}</p>
+              </Link>
+            ))}
+          </div>
+          <p className="home-footnote">
+            You can run sample tests right away. For live AI assistance, add an
+            AI key in Provider settings if your host hasn’t configured one.{" "}
+            <Link href="/labs/session-compaction">
+              About AI context and tokens{" "}
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </Link>
+          </p>
+        </section>
+
+        <section
+          className="home-width home-section home-faq"
           id="faq"
           aria-labelledby="faq-heading"
-          data-home-reveal
         >
-          <div className="home-faq-heading">
+          <div className="home-heading" data-home-reveal>
             <h2 id="faq-heading">A few good questions</h2>
-            <Image
-              src="/doodles/bug.webp"
-              width={138}
-              height={112}
-              alt=""
-              unoptimized
-            />
+            <ProofSprite id="bug" />
           </div>
           <div className="home-faq-list">
-            {questions.map(({ title, answer, source }) => (
-              <details key={title}>
+            {questions.map(({ title, answer }) => (
+              <details name="home-faq-answers" key={title}>
                 <summary>
-                  {title} <ChevronDown aria-hidden="true" size={18} />
+                  {title}
+                  <ChevronDown size={18} aria-hidden="true" />
                 </summary>
-                <p>
-                  {answer}
-                  {source && (
-                    <>
-                      {" "}
-                      <a href={source.url} target="_blank" rel="noreferrer">
-                        {source.label}{" "}
-                        <ArrowUpRight aria-hidden="true" size={12} />
-                      </a>
-                    </>
-                  )}
-                </p>
+                <p>{answer}</p>
               </details>
             ))}
           </div>
         </section>
+
+        <section
+          className="home-width home-section"
+          aria-labelledby="final-heading"
+        >
+          <div className="home-final" data-home-reveal>
+            <span
+              className="home-final-sprite home-final-start"
+              aria-hidden="true"
+            >
+              <ProofSprite id="coin" />
+              <ProofSprite id="tile" />
+            </span>
+            <div>
+              <h2 id="final-heading">Run your first assessment</h2>
+              <p>
+                Give candidates a real task and see how they work through it.
+              </p>
+              <Link className="studio-btn accent" href="/sign-up">
+                Create a workspace <ArrowUpRight size={17} aria-hidden="true" />
+              </Link>
+            </div>
+            <span
+              className="home-final-sprite home-final-end"
+              aria-hidden="true"
+            >
+              <ProofSprite id="tile" />
+              <ProofSprite id="bubble" />
+            </span>
+          </div>
+        </section>
       </main>
-      <StudioFooter />
+
+      <footer className="home-footer">
+        <div className="home-width home-footer-main">
+          <Logo />
+          {footerLinks.map(({ heading, links }) => (
+            <div key={heading}>
+              <h2>{heading}</h2>
+              <ul>
+                {links.map(({ label, href }) => (
+                  <li key={href}>
+                    <Link href={href}>{label}</Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <div className="home-width home-footer-credit">
+          <Heart size={15} aria-hidden="true" /> Made with love at Hexaware by
+          Team Codepirates
+        </div>
+      </footer>
     </div>
   );
 }
