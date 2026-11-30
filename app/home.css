@@ -415,11 +415,11 @@
   text-decoration: underline;
 }
 
-/* The same task, test and token UI is embedded in the preview and walkthrough. */
 .home-walkthrough {
+  --walkthrough-inset: clamp(14px, 2.3vw, 28px);
   overflow: hidden;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  border-radius: calc(2.5 * var(--radius));
   background: var(--white);
 }
 .home-walkthrough-controls {
@@ -427,7 +427,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px;
+  padding: 6px var(--walkthrough-inset);
   border-bottom: 1px solid var(--rule);
   background: var(--surface);
 }
@@ -465,106 +465,94 @@
 .home-walkthrough-controls .home-walkthrough-play {
   border-color: var(--rule);
 }
-.home-step-copy {
-  padding: 19px 24px;
-  border-bottom: 1px solid var(--rule);
+.home-walkthrough-task {
+  padding: 18px var(--walkthrough-inset) 0;
+}
+.home-walkthrough-task > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+}
+.home-walkthrough-task span,
+.home-walkthrough-task p {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.home-walkthrough-panels {
+  display: grid;
+  padding: 15px var(--walkthrough-inset) 21px;
+}
+.home-walkthrough-slide {
+  display: grid;
+  grid-area: 1 / 1;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+  gap: 12px 30px;
+  align-items: center;
+  visibility: hidden;
+  opacity: 0;
+  translate: 0 4px;
+  transition:
+    opacity 110ms ease-in,
+    translate 110ms ease-in,
+    visibility 0s 110ms;
+}
+.home-walkthrough-slide[data-active] {
+  visibility: visible;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 180ms ease-out 55ms,
+    translate 180ms ease-out 55ms;
 }
 .home-step-copy h3 {
-  font-size: 1.35rem;
-  letter-spacing: -0.024em;
+  font-size: clamp(1.45rem, 2.2vw, 1.95rem);
+  letter-spacing: -0.035em;
 }
 .home-step-copy p {
-  max-width: 72ch;
-  margin: 5px 0 0;
+  margin-top: 4px;
   color: var(--muted);
 }
-.home-mock-toolbar,
-.home-mock-columns,
-.home-assessment-mock > .home-token-meter {
-  padding-inline: 24px;
-}
-.home-mock-toolbar,
-.home-mock-toolbar > span {
+.home-step-example {
+  align-self: stretch;
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.home-mock-toolbar {
-  min-height: 50px;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--rule);
-  background: var(--studio-night);
-  color: var(--white);
-}
-.home-mock-toolbar svg {
-  color: var(--studio-lime);
-}
-.home-mock-meta {
-  font-size: 0.83rem;
-}
-.home-sample-label {
-  padding: 2px 7px;
-  border: 1px solid var(--line-strong);
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 13px 15px;
   border-radius: var(--radius);
-  font: 400 0.72rem/1.45 var(--font-mono);
+  background: var(--surface);
 }
-.home-mock-columns {
-  display: grid;
-  grid-template-columns: 1.12fr 1fr;
+.home-step-example h4 {
+  margin: 0;
+  font-size: 0.88rem;
 }
-.home-mock-prompt,
-.home-mock-results {
-  min-width: 0;
-  min-height: 194px;
-  padding-block: 18px;
+.home-step-example h4 svg {
+  margin-right: 3px;
 }
-.home-mock-prompt {
-  padding-right: 20px;
-}
-.home-mock-results {
-  padding-left: 20px;
-  border-left: 1px solid var(--rule);
-}
-.home-mock-prompt > p {
-  color: var(--muted);
-}
-.home-score-tile code {
-  font: 400 0.82rem/1.5 var(--font-mono);
-}
-.home-mock-chat {
-  margin-top: 14px;
-  padding-left: 12px;
-  border-left: 2px solid var(--line-strong);
-}
-.home-mock-columns h4 {
-  margin: 0 0 6px;
-  font-size: 0.93rem;
-}
-.home-mock-chat svg {
-  margin-right: 4px;
-  color: var(--studio-accent);
-}
-.home-mock-chat blockquote,
+.home-step-example p,
+.home-step-example blockquote,
 .home-score-evidence blockquote {
   margin: 0;
   color: var(--muted);
   font-size: 0.94rem;
 }
-.home-mock-case-list > div {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: baseline;
-  gap: 8px;
-  padding-block: 6px;
-  border-top: 1px solid var(--rule);
-  font-size: 0.88rem;
-}
-.home-mock-case-list dd {
+.home-fix-results {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 0.87rem;
+}
+.home-fix-results > div {
+  display: flex;
+  align-items: baseline;
   gap: 6px;
-  text-align: right;
+}
+.home-fix-results dt {
+  color: var(--muted);
+}
+.home-fix-results dd {
+  margin: 0;
 }
 .home-test-pass,
 .home-results-list dd {
@@ -573,11 +561,11 @@
 .home-test-fail {
   color: var(--danger);
 }
+.home-score-tile code {
+  font: 400 0.82rem/1.5 var(--font-mono);
+}
 .home-token-meter {
   padding-block: 12px;
-}
-.home-assessment-mock > .home-token-meter {
-  border-top: 1px solid var(--rule);
 }
 .home-token-meter > div {
   display: flex;
@@ -611,11 +599,34 @@
   border-radius: var(--radius);
   background: var(--studio-accent);
 }
-.home-walkthrough-actions {
+.home-walkthrough-footer {
   display: flex;
-  justify-content: flex-end;
-  padding: 3px 24px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px var(--walkthrough-inset);
   border-top: 1px solid var(--rule);
+}
+.home-walkthrough-footer .home-token-meter {
+  width: min(100%, 185px);
+  min-width: 0;
+  padding-block: 0;
+}
+.home-walkthrough-footer .home-token-meter > div {
+  color: var(--muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.home-walkthrough-footer meter {
+  height: 9px;
+  margin-top: 1px;
+}
+.home-walkthrough-actions {
+  flex: none;
+}
+.home-walkthrough-actions > * {
+  font-size: 0.9rem;
+  white-space: nowrap;
 }
 .home-walkthrough-actions button {
   padding: 0;
@@ -1161,24 +1172,9 @@
     top: 92%;
     left: 83%;
   }
-  .home-mock-columns {
-    grid-template-columns: 1fr;
-  }
-  .home-mock-prompt,
-  .home-mock-results {
-    padding: 13px 0;
-    min-height: 0;
-  }
-  .home-mock-results {
-    border-top: 1px solid var(--rule);
-    border-left: 0;
-  }
-  .home-mock-toolbar,
-  .home-mock-columns,
-  .home-assessment-mock > .home-token-meter,
-  .home-step-copy,
-  .home-walkthrough-actions {
-    padding-inline: 14px;
+  .home-walkthrough-slide {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .home-walkthrough-controls {
     padding: 4px 5px;
@@ -1278,6 +1274,9 @@
 }
 
 @media (max-width: 360px) {
+  .home-walkthrough-actions > * {
+    font-size: 0.82rem;
+  }
   .home-walkthrough-controls [role="tab"] svg {
     display: none;
   }

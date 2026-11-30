@@ -10,11 +10,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { AssessmentMock } from "./assessment-mock";
-import { sampleSteps } from "./sample-assessment";
+import { AssessmentMock, SampleTokenMeter } from "./assessment-mock";
+import { sampleAssessment, sampleSteps } from "./sample-assessment";
 
 const icons = [MessageSquare, ClipboardCheck, Bug];
-const stepDuration = 9000;
+const stepDuration = 3400;
 
 export function AssessmentWalkthrough() {
   const [active, setActive] = useState(0);
@@ -127,32 +127,53 @@ export function AssessmentWalkthrough() {
           ) : (
             <Play size={16} aria-hidden="true" />
           )}
-          <span>{playing ? "Pause" : "Play walkthrough"}</span>
+          <span>{playing ? "Pause" : "Play"}</span>
         </button>
+      </div>
+      <div className="home-walkthrough-task">
+        <div>
+          <strong>{sampleAssessment.task}</strong>
+          <span>Sample task</span>
+        </div>
+        <p>{sampleAssessment.description}</p>
       </div>
       <div
         id="home-step-panel"
+        className="home-walkthrough-panels"
         role="tabpanel"
         aria-labelledby={"home-step-" + active}
+        aria-live={playing ? "off" : "polite"}
         tabIndex={0}
       >
-        <div className="home-step-copy" aria-live={playing ? "off" : "polite"}>
-          <h3>{step.title}</h3>
-          <p>{step.description}</p>
-        </div>
-        <AssessmentMock step={step} />
+        {sampleSteps.map((slide, index) => (
+          <div
+            key={slide.label}
+            className="home-walkthrough-slide"
+            data-active={index === active || undefined}
+            aria-hidden={index !== active || undefined}
+            inert={index !== active}
+          >
+            <div className="home-step-copy">
+              <h3>{slide.title}</h3>
+              <p>{slide.description}</p>
+            </div>
+            <AssessmentMock step={slide} />
+          </div>
+        ))}
       </div>
-      <div className="home-walkthrough-actions">
-        {active === sampleSteps.length - 1 ? (
-          <Link href="/assessments">
-            Open an assessment <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-        ) : (
-          <button type="button" onClick={() => select(active + 1, true)}>
-            Next · {sampleSteps[active + 1].label}{" "}
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>
-        )}
+      <div className="home-walkthrough-footer">
+        <SampleTokenMeter spent={step.spent} compact />
+        <div className="home-walkthrough-actions">
+          {active === sampleSteps.length - 1 ? (
+            <Link href="/assessments">
+              Try an assessment <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          ) : (
+            <button type="button" onClick={() => select(active + 1, true)}>
+              Next <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

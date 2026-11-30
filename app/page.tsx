@@ -204,10 +204,7 @@ export default function LandingPage() {
         >
           <div className="home-heading" data-home-reveal>
             <h2 id="workflow-heading">How it works</h2>
-            <p>
-              Follow a candidate through one coding task. They ask AI for a
-              draft, check it with tests, and fix a bug that ProofLoop adds.
-            </p>
+            <p>See how a candidate uses AI to solve a coding task.</p>
           </div>
           <AssessmentWalkthrough />
         </section>

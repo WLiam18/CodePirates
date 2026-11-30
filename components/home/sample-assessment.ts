@@ -7,9 +7,7 @@ const publicCases = [
 
 export const sampleAssessment = {
   task: "Retry Scheduler",
-  language: "Python",
-  description:
-    "Decide when a failed job should try again. If it has no attempts left, skip the retry.",
+  description: "When should a failed job try again?",
   budget: 8000,
   publicCases,
   hiddenCount: 4,
@@ -34,34 +32,24 @@ export const sampleAssessment = {
 export const sampleSteps = [
   {
     label: "Ask AI",
-    title: "Ask AI to draft the code",
-    description:
-      "Tell the AI what the program should do, including what should happen when a retry is due now or there are no attempts left.",
-    speaker: "What the candidate asks AI",
+    title: "Ask AI for code",
+    description: "Tell AI what the code should do.",
     prompt:
-      "Implement solve using integer timestamps in seconds. Return 0 when due or overdue and None when attempts are exhausted. Test the overdue and exhausted boundaries.",
+      "Return 0 seconds if a failed job can retry now. Skip it if no tries are left. Test both cases.",
     spent: 920,
     result: "pending",
   },
   {
     label: "Run tests",
-    title: "Run tests to check the draft",
-    description:
-      "Each test checks that the code behaves as expected. Once the code passes, ProofLoop adds a small bug for the next step.",
-    speaker: "What the candidate asks AI to check",
-    prompt:
-      "Run the public tests. Check that a future retry returns the delay, due now returns 0, and no attempts returns None.",
+    title: "Check the results",
+    description: "Run the tests to see if the code works.",
     spent: 1480,
     result: "build",
   },
   {
     label: "Fix a bug",
-    title: "Explain the bug and verify the fix",
-    description:
-      "The bug makes a job due now get skipped. The candidate describes what went wrong, asks AI to fix it, and reruns the test.",
-    speaker: "How the candidate describes the fix",
-    prompt:
-      "The new change skips jobs that should retry now. Keep the 0-second result and still skip jobs with no attempts left. Run the due-now test again.",
+    title: "Fix the bug",
+    description: "ProofLoop adds a bug. Ask AI to fix it, then test again.",
     spent: 2140,
     result: "repaired",
   },
