@@ -9,14 +9,12 @@ import {
   Heart,
 } from "lucide-react";
 import { Logo } from "../components/identity";
-import { AssessmentMock } from "../components/home/assessment-mock";
 import { AssessmentWalkthrough } from "../components/home/assessment-walkthrough";
 import { HeroScene } from "../components/home/hero-scene";
 import { HomeNav } from "../components/home/home-nav";
 import { practiceLinks } from "../components/home/home-links";
 import { ProofSprite } from "../components/home/proof-sprite";
 import { SampleScorecard } from "../components/home/sample-scorecard";
-import { sampleSteps } from "../components/home/sample-assessment";
 import { HomeScrollMotion } from "../components/home/scroll-motion";
 import "./home.css";
 
@@ -171,9 +169,6 @@ export default function LandingPage() {
               </ul>
             </div>
           </div>
-          <div className="home-preview" data-home-preview inert>
-            <AssessmentMock step={sampleSteps[1]} />
-          </div>
         </section>
 
         <section
@@ -210,8 +205,8 @@ export default function LandingPage() {
           <div className="home-heading" data-home-reveal>
             <h2 id="workflow-heading">How it works</h2>
             <p>
-              Walk through a prompt, the evidence from a test run, and the
-              repair that follows.
+              Follow a candidate through one coding task. They ask AI for a
+              draft, check it with tests, and fix a bug that ProofLoop adds.
             </p>
           </div>
           <AssessmentWalkthrough />

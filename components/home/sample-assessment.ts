@@ -1,19 +1,23 @@
 const publicCases = [
-  { name: "Future retry", expected: "40" },
-  { name: "Due now", expected: "0" },
-  { name: "Overdue retry", expected: "0" },
-  { name: "Attempts exhausted", expected: "None" },
+  { name: "Scheduled for later", expected: "40", behavior: "Wait 40 seconds" },
+  { name: "Due now", expected: "0", behavior: "Retry immediately" },
+  { name: "Past due", expected: "0", behavior: "Retry immediately" },
+  { name: "No attempts left", expected: "None", behavior: "Skip the retry" },
 ] as const;
 
 export const sampleAssessment = {
   task: "Retry Scheduler",
   language: "Python",
-  signature: "solve(retry_at, now, attempts_remaining)",
-  description: "Return the delay until a retry is due.",
+  description:
+    "Decide when a failed job should try again. If it has no attempts left, skip the retry.",
   budget: 8000,
   publicCases,
   hiddenCount: 4,
-  regression: { test: publicCases[1], actual: "None" },
+  regression: {
+    test: publicCases[1],
+    actual: publicCases[3].expected,
+    actualBehavior: publicCases[3].behavior,
+  },
   rubricFlags: ["I/O contract", "Edge cases", "Verification"],
   reviewer: {
     draft: 38,
@@ -29,34 +33,35 @@ export const sampleAssessment = {
 
 export const sampleSteps = [
   {
-    label: "Prompt",
-    title: "Say what the code needs to do.",
-    description: "Name the expected output and the edge case that matters.",
-    speaker: "Candidate prompt",
+    label: "Ask AI",
+    title: "Ask AI to draft the code",
+    description:
+      "Tell the AI what the program should do, including what should happen when a retry is due now or there are no attempts left.",
+    speaker: "What the candidate asks AI",
     prompt:
       "Implement solve using integer timestamps in seconds. Return 0 when due or overdue and None when attempts are exhausted. Test the overdue and exhausted boundaries.",
     spent: 920,
     result: "pending",
   },
   {
-    label: "Test",
-    title: "Check the behavior with evidence.",
+    label: "Run tests",
+    title: "Run tests to check the draft",
     description:
-      "Passing the build tests opens a reproducible debugging round.",
-    speaker: "Candidate follow-up",
+      "Each test checks that the code behaves as expected. Once the code passes, ProofLoop adds a small bug for the next step.",
+    speaker: "What the candidate asks AI to check",
     prompt:
       "Run the public tests. Check that a future retry returns the delay, due now returns 0, and no attempts returns None.",
     spent: 1480,
     result: "build",
   },
   {
-    label: "Debug",
-    title: "Explain why the result changed.",
+    label: "Fix a bug",
+    title: "Explain the bug and verify the fix",
     description:
-      "The build is frozen. Trace the mismatch in the editable adapter.",
-    speaker: "Candidate repair prompt",
+      "The bug makes a job due now get skipped. The candidate describes what went wrong, asks AI to fix it, and reruns the test.",
+    speaker: "How the candidate describes the fix",
     prompt:
-      "The adapter turns a valid 0 into None. Preserve 0, leave exhausted retries unchanged, and verify the due-now case again.",
+      "The new change skips jobs that should retry now. Keep the 0-second result and still skip jobs with no attempts left. Run the due-now test again.",
     spent: 2140,
     result: "repaired",
   },

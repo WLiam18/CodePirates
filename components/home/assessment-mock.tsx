@@ -1,4 +1,4 @@
-import { Check, Code2, MessageSquare, Minus } from "lucide-react";
+import { Check, Code2, MessageSquare, X } from "lucide-react";
 import {
   formatTokens,
   sampleAssessment,
@@ -26,6 +26,7 @@ export function SampleTokenMeter({ spent }: { spent: number }) {
 
 export function AssessmentMock({ step }: { step: SampleStep }) {
   const task = sampleAssessment;
+  const { regression } = task;
 
   return (
     <div className="home-assessment-mock">
@@ -40,7 +41,6 @@ export function AssessmentMock({ step }: { step: SampleStep }) {
       <div className="home-mock-columns">
         <div className="home-mock-prompt">
           <p>{task.description}</p>
-          <code className="home-mock-signature">{task.signature}</code>
           <div className="home-mock-chat">
             <h4>
               <MessageSquare size={16} aria-hidden="true" /> {step.speaker}
@@ -49,34 +49,53 @@ export function AssessmentMock({ step }: { step: SampleStep }) {
           </div>
         </div>
         <div className="home-mock-results">
-          <h4>Public tests</h4>
-          <ul>
-            {task.publicCases.map((test) => (
-              <li key={test.name}>
-                <span>{test.name}</span>
-                <code>{test.expected}</code>
-                <span
-                  className={
-                    step.result === "pending"
-                      ? "home-test-pending"
-                      : "home-test-pass"
-                  }
-                >
-                  {step.result === "pending" ? (
-                    <Minus size={14} role="img" aria-label="Pending" />
-                  ) : (
-                    <Check size={14} role="img" aria-label="Pass" />
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {step.result === "repaired" && (
-            <p className="home-mock-repair">
-              {task.regression.test.name} returned{" "}
-              <code>{task.regression.actual}</code>. The repaired adapter
-              returns <code>{task.regression.test.expected}</code>.
-            </p>
+          {step.result === "repaired" ? (
+            <>
+              <h4>{regression.test.name} test</h4>
+              <dl className="home-mock-case-list">
+                <div>
+                  <dt>Before the fix</dt>
+                  <dd className="home-test-fail">
+                    <X size={15} aria-hidden="true" />
+                    {regression.actualBehavior}
+                    <span className="home-sr-only">Failed</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>After the fix</dt>
+                  <dd className="home-test-pass">
+                    <Check size={15} aria-hidden="true" />
+                    {regression.test.behavior}
+                    <span className="home-sr-only">Passed</span>
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : (
+            <>
+              <h4>
+                {step.result === "build"
+                  ? `All ${task.publicCases.length} sample tests passed`
+                  : "Expected behavior"}
+              </h4>
+              <dl className="home-mock-case-list">
+                {task.publicCases.map((test) => (
+                  <div key={test.name}>
+                    <dt>{test.name}</dt>
+                    <dd>
+                      {test.behavior}
+                      {step.result === "build" && (
+                        <Check
+                          className="home-test-pass"
+                          size={15}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </>
           )}
         </div>
       </div>

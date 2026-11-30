@@ -167,7 +167,6 @@
     var(--studio-lavender),
     var(--studio-canvas) 76%
   );
-  padding-bottom: 28px;
   border-bottom: 1px solid var(--rule);
 }
 .home-hero-stage {
@@ -312,17 +311,6 @@
   filter: none;
 }
 
-.home-preview {
-  width: min(890px, calc(100% - 2 * var(--gutter)));
-  aspect-ratio: 2.55;
-  overflow: hidden;
-  margin: 0 auto;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--white);
-  box-shadow: 0 15px 36px color-mix(in srgb, var(--ink) 9%, transparent);
-  transform-origin: center top;
-}
 @supports (animation-timeline: scroll()) {
   @media (prefers-reduced-motion: no-preference) {
     .home-hero-art[data-playing] .home-object-drift {
@@ -330,26 +318,10 @@
       animation-timeline: --home-hero-exit;
       animation-range: exit 0% exit 100%;
     }
-    .home-preview {
-      transform: perspective(1200px) rotateX(14deg);
-    }
-    .home-preview[data-preview-visible] {
-      animation: home-preview-level 1s linear both;
-      animation-timeline: scroll(root block);
-      animation-range: 0px 400px;
-    }
     @keyframes home-object-exit {
       to {
         opacity: 0;
         transform: translateY(calc(-80px * var(--object-depth)));
-      }
-    }
-    @keyframes home-preview-level {
-      from {
-        transform: perspective(1200px) rotateX(14deg);
-      }
-      to {
-        transform: perspective(1200px) rotateX(0deg);
       }
     }
   }
@@ -494,11 +466,6 @@
   border-color: var(--rule);
 }
 .home-step-copy {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 24px;
   padding: 19px 24px;
   border-bottom: 1px solid var(--rule);
 }
@@ -507,6 +474,8 @@
   letter-spacing: -0.024em;
 }
 .home-step-copy p {
+  max-width: 72ch;
+  margin: 5px 0 0;
   color: var(--muted);
 }
 .home-mock-toolbar,
@@ -543,14 +512,6 @@
   display: grid;
   grid-template-columns: 1.12fr 1fr;
 }
-.home-preview .home-assessment-mock {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.home-preview .home-mock-columns {
-  flex: 1;
-}
 .home-mock-prompt,
 .home-mock-results {
   min-width: 0;
@@ -567,15 +528,8 @@
 .home-mock-prompt > p {
   color: var(--muted);
 }
-.home-assessment-mock code,
 .home-score-tile code {
   font: 400 0.82rem/1.5 var(--font-mono);
-}
-.home-mock-signature {
-  display: block;
-  margin-top: 3px;
-  overflow-wrap: anywhere;
-  color: var(--studio-accent-dark);
 }
 .home-mock-chat {
   margin-top: 14px;
@@ -596,32 +550,28 @@
   color: var(--muted);
   font-size: 0.94rem;
 }
-.home-mock-results ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.home-mock-results li {
+.home-mock-case-list > div {
   display: grid;
-  grid-template-columns: 1fr auto 20px;
-  align-items: center;
-  gap: 10px;
-  min-height: 31px;
+  grid-template-columns: 1fr 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 6px;
   border-top: 1px solid var(--rule);
   font-size: 0.88rem;
+}
+.home-mock-case-list dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  text-align: right;
 }
 .home-test-pass,
 .home-results-list dd {
   color: var(--good);
 }
-.home-test-pending {
-  color: var(--muted);
-}
-.home-mock-repair {
-  padding-top: 6px;
-  border-top: 1px solid var(--rule);
+.home-test-fail {
   color: var(--danger);
-  font-size: 0.85rem;
 }
 .home-token-meter {
   padding-block: 12px;
@@ -715,6 +665,7 @@
   color: var(--muted);
 }
 .home-score-number > strong {
+  min-inline-size: 3ch;
   color: var(--ink);
   font: 600 clamp(4rem, 6.5vw, 6rem)/0.93 var(--font-display);
   font-variant-numeric: tabular-nums;
@@ -824,19 +775,6 @@
 }
 .home-debug-results > span:first-child {
   color: var(--danger);
-}
-.home-score-main[data-arrived]:not([data-score-settled]) .home-score-bar {
-  animation: home-score-fill 720ms ease-out both;
-}
-@keyframes home-score-fill {
-  from {
-    transform: scaleX(0);
-    opacity: 0.4;
-  }
-  to {
-    transform: scaleX(1);
-    opacity: 1;
-  }
 }
 
 /* Practice and FAQ use divider rows, and the last invitation repeats the tile. */
@@ -1068,13 +1006,6 @@
   .home-hero h1 {
     font-size: clamp(3.35rem, 8.3vw, 5.5rem);
   }
-  .home-preview {
-    aspect-ratio: 2.28;
-  }
-  .home-preview .home-mock-prompt,
-  .home-preview .home-mock-results {
-    min-height: 174px;
-  }
   .home-object[data-object="gauge"],
   .home-object[data-object="bug"] {
     display: none;
@@ -1230,38 +1161,6 @@
     top: 92%;
     left: 83%;
   }
-  .home-preview {
-    aspect-ratio: 1.18;
-  }
-  .home-preview .home-mock-prompt {
-    min-height: 0;
-  }
-  .home-preview .home-mock-results li:nth-child(n + 3) {
-    display: none;
-  }
-  .home-preview .home-mock-results h4 {
-    display: none;
-  }
-  .home-preview .home-mock-results li {
-    min-height: 24px;
-  }
-  .home-preview .home-mock-signature,
-  .home-preview .home-mock-prompt > p,
-  .home-preview .home-mock-chat h4 {
-    display: none;
-  }
-  .home-preview .home-mock-chat {
-    margin-top: 0;
-  }
-  .home-preview .home-mock-columns {
-    min-height: 0;
-  }
-  .home-preview .home-mock-results {
-    padding-block: 8px;
-  }
-  .home-preview .home-mock-prompt {
-    padding-block: 9px;
-  }
   .home-mock-columns {
     grid-template-columns: 1fr;
   }
@@ -1379,6 +1278,9 @@
 }
 
 @media (max-width: 360px) {
+  .home-walkthrough-controls [role="tab"] svg {
+    display: none;
+  }
   .home-nav {
     width: calc(100% - 20px);
   }

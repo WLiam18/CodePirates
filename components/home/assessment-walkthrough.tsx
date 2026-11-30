@@ -14,7 +14,7 @@ import { AssessmentMock } from "./assessment-mock";
 import { sampleSteps } from "./sample-assessment";
 
 const icons = [MessageSquare, ClipboardCheck, Bug];
-const stepDuration = 5400;
+const stepDuration = 9000;
 
 export function AssessmentWalkthrough() {
   const [active, setActive] = useState(0);
@@ -149,7 +149,8 @@ export function AssessmentWalkthrough() {
           </Link>
         ) : (
           <button type="button" onClick={() => select(active + 1, true)}>
-            Next step <ArrowRight size={16} aria-hidden="true" />
+            Next · {sampleSteps[active + 1].label}{" "}
+            <ArrowRight size={16} aria-hidden="true" />
           </button>
         )}
       </div>

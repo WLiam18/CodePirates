@@ -2,19 +2,52 @@
 
 import { useEffect } from "react";
 
+const scoreDuration = 2000;
+
 export function HomeScrollMotion() {
   useEffect(() => {
     const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+    const scorecard = document.querySelector("[data-score-card]");
+    const total = scorecard?.querySelector<HTMLElement>("[data-score-total]");
+    const bar = scorecard?.querySelector<HTMLElement>(".home-score-bar");
+    const finalTotal = Number(total?.textContent ?? 0);
     let observer: IntersectionObserver | undefined;
     let frame = 0;
-    const total = document.querySelector<HTMLElement>("[data-score-total]");
-    const scorecard = total?.closest("[data-score-card]");
-    const finalTotal = Number(total?.textContent ?? 0);
+    let scorePlayed = false;
+
+    function finishScore() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (total) total.textContent = String(finalTotal);
+      bar?.style.removeProperty("scale");
+    }
+
+    function animateScore(card: Element) {
+      if (!total || !bar) return;
+      scorePlayed = true;
+      let start: number | undefined;
+
+      const tick = (now: number) => {
+        start ??= now;
+        const time = Math.min((now - start) / scoreDuration, 1);
+        if (time === 1) {
+          finishScore();
+          observer?.unobserve(card);
+          return;
+        }
+        const progress = time * time * (3 - 2 * time);
+        const value = String(Math.floor(finalTotal * progress));
+        if (total.textContent !== value) total.textContent = value;
+        bar.style.scale = progress + " 1";
+        frame = requestAnimationFrame(tick);
+      };
+
+      tick(performance.now());
+    }
 
     function stop() {
       observer?.disconnect();
-      cancelAnimationFrame(frame);
-      if (total) total.textContent = String(finalTotal);
+      finishScore();
     }
 
     function connect() {
@@ -24,52 +57,28 @@ export function HomeScrollMotion() {
       observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (entry.target.hasAttribute("data-home-preview")) {
-              entry.target.toggleAttribute(
-                "data-preview-visible",
-                entry.isIntersecting,
-              );
-              continue;
-            }
-            if (
-              entry.target === scorecard &&
-              !entry.isIntersecting &&
-              entry.target.hasAttribute("data-arrived")
-            ) {
-              observer?.unobserve(entry.target);
-              cancelAnimationFrame(frame);
-              if (total) total.textContent = String(finalTotal);
-              entry.target.setAttribute("data-score-settled", "");
-            }
-            if (!entry.isIntersecting) continue;
-            if (entry.target !== scorecard) observer?.unobserve(entry.target);
-            if (entry.target.hasAttribute("data-arrived")) continue;
-            entry.target.setAttribute("data-arrived", "");
-            if (entry.target !== scorecard || !total) continue;
-            const start = performance.now();
-            function tick(now: number) {
-              if (!total) return;
-              const progress = Math.min((now - start) / 720, 1);
-              total.textContent = String(
-                Math.round(finalTotal * (1 - (1 - progress) ** 3)),
-              );
-              if (progress < 1) frame = requestAnimationFrame(tick);
-              else {
-                entry.target.setAttribute("data-score-settled", "");
+            if (entry.target === scorecard) {
+              if (entry.isIntersecting && !scorePlayed) {
+                animateScore(entry.target);
+              } else if (!entry.isIntersecting && scorePlayed) {
+                finishScore();
                 observer?.unobserve(entry.target);
               }
+            } else if (entry.isIntersecting) {
+              entry.target.setAttribute("data-arrived", "");
+              observer?.unobserve(entry.target);
             }
-            frame = requestAnimationFrame(tick);
           }
         },
         { threshold: 0.08 },
       );
 
-      document
-        .querySelectorAll(
-          "[data-home-reveal], [data-score-card], [data-home-preview]",
-        )
-        .forEach((element) => observer?.observe(element));
+      for (const element of document.querySelectorAll(
+        "[data-home-reveal]:not([data-arrived])",
+      )) {
+        observer.observe(element);
+      }
+      if (scorecard && !scorePlayed) observer.observe(scorecard);
     }
 
     connect();
