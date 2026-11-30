@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import { loader, type Monaco } from "@monaco-editor/react";
 import {
   Bot,
@@ -346,25 +347,77 @@ export function Workspace({
   const disabled = !!busy || session.busy || !active || seconds === 0;
   const debug = session.stage === "debug";
   const ext = session.challenge.language === "javascript" ? "js" : "py";
+  const allPassed = latest && latest.counts.passed === latest.counts.total;
 
   return (
     <div className="assessment">
       <header className="assessment-heading">
-        <div>
+        <div className="assessment-identity">
           <h1>{session.challenge.title}</h1>
           <p className="assessment-meta">
             {session.candidate}, {languageName(session.challenge.language)}
             <span>Challenge v{session.challenge.version}</span>
           </p>
         </div>
-        <div className="session-controls">
-          <Pill tone={session.stage === "debug" ? "amber" : "green"}>
+        <div className="assessment-status">
+          <Pill
+            tone={debug ? "amber" : session.stage === "complete" ? "green" : ""}
+          >
             {stageName(session.stage)}
           </Pill>
-          <div className={"timer " + (seconds < 120 && active ? "low" : "")}>
-            <Clock3 size={17} />
+          <div className="assessment-test-state" role="status">
+            {latest ? (
+              <a
+                className={allPassed ? "all-passed" : "has-failures"}
+                href="#assessment-test-results"
+                aria-label={
+                  "View latest test results. " +
+                  latest.counts.passed +
+                  " of " +
+                  latest.counts.total +
+                  " passed."
+                }
+              >
+                {allPassed ? <Check size={15} /> : <CircleAlert size={15} />}
+                {latest.counts.passed}/{latest.counts.total} passed
+              </a>
+            ) : (
+              <span>
+                <Terminal size={15} /> Tests not run
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="session-controls">
+          <div
+            className={"timer " + (seconds < 120 && active ? "low" : "")}
+            role="timer"
+            aria-label={active ? "Time remaining" : "Assessment ended"}
+          >
+            <Clock3 size={16} />
             {active ? timer : "Ended"}
           </div>
+          {active && (
+            <button
+              type="button"
+              className="studio-btn quiet finish-assessment"
+              aria-label="Finish assessment"
+              disabled={disabled}
+              onClick={() => setConfirm(true)}
+            >
+              <Image
+                src="/doodles/finish.webp"
+                width={26}
+                height={20}
+                alt=""
+                unoptimized
+              />
+              <span className="finish-label">Finish assessment</span>
+              <span className="finish-label-short" aria-hidden="true">
+                Finish
+              </span>
+            </button>
+          )}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -502,7 +555,11 @@ export function Workspace({
               </button>
             </div>
           </div>
-          <div className="results" aria-live="polite">
+          <div
+            id="assessment-test-results"
+            className="results"
+            aria-live="polite"
+          >
             {busy && (
               <div className="running">
                 <span className="spinner" />
@@ -538,17 +595,6 @@ export function Workspace({
                 </p>
               )
             )}
-            {active &&
-              (session.build_counts.total > 0 ||
-                session.debug_counts.total > 0) && (
-                <button
-                  disabled={disabled}
-                  className="plain-link"
-                  onClick={() => setConfirm(true)}
-                >
-                  Finish with this submission
-                </button>
-              )}
           </div>
         </section>
         <aside className="assistant-side">
@@ -745,16 +791,27 @@ export function Workspace({
       )}
       {confirm && (
         <Modal title="Finish assessment?" close={() => setConfirm(false)}>
-          <p>
-            The current revision will be evaluated and the session will end if
-            the suite is incomplete. A full build pass starts the debug phase.
-          </p>
+          <div className="finish-confirmation">
+            <Image
+              src="/doodles/finish.webp"
+              width={105}
+              height={80}
+              alt=""
+              unoptimized
+            />
+            <p>
+              {debug
+                ? "We’ll run the final debug tests and save your score. Your submission becomes read-only."
+                : "A passing build opens the debug round. If any build test fails, the assessment ends and saves the points earned."}
+            </p>
+          </div>
           <div className="modal-actions">
             <button className="btn secondary" onClick={() => setConfirm(false)}>
               Continue working
             </button>
             <button
               className="btn primary"
+              disabled={disabled}
               onClick={() => {
                 setConfirm(false);
                 act("Evaluating submission…", "/submit?final=true");

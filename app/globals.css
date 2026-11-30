@@ -192,15 +192,13 @@ pre,
 .page-heading {
   margin-block-end: 28px;
 }
-.page-heading h1,
-.assessment-heading h1 {
+.page-heading h1 {
   margin-block-end: 8px;
 }
 .page-heading p {
   max-width: 66ch;
 }
-.headings-row,
-.assessment-heading {
+.headings-row {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -499,36 +497,6 @@ textarea {
   font-size: 13px;
 }
 
-.assessment-heading {
-  margin-bottom: 16px;
-}
-.assessment-heading h1 {
-  font-size: 34px;
-}
-.assessment-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 14px;
-}
-.assessment-meta > span {
-  color: var(--subtle);
-  border-inline-start: 1px solid var(--line-strong);
-  padding-inline-start: 12px;
-}
-.timer {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--rule);
-  padding: 4px 8px;
-  font-size: 15px;
-  background: var(--white);
-}
-.timer.low {
-  color: var(--danger);
-}
 .workspace-grid {
   display: grid;
   grid-template-columns: minmax(188px, 0.9fr) minmax(340px, 2.25fr) minmax(
@@ -1262,8 +1230,7 @@ tr:hover td {
   .wide .main {
     padding-block: 24px 40px;
   }
-  .headings-row,
-  .assessment-heading {
+  .headings-row {
     flex-wrap: wrap;
     align-items: flex-start;
   }
