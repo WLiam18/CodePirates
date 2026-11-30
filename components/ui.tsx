@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import {
   CheckCircle2,
   CircleAlert,
@@ -172,7 +173,7 @@ export function Home({
   const lead = challenges[0];
   return (
     <article className="challenge-register">
-      <header className="page-heading headings-row">
+      <header className="studio-workbench-intro">
         <div>
           <h1>
             {legacy ? "Assessment workbench" : "Practice a coding assessment"}
@@ -181,14 +182,22 @@ export function Home({
             Work through a timed challenge with AI, tests, and a debugging
             round.
           </p>
+          <button
+            className="studio-btn accent"
+            disabled={loading}
+            onClick={() => (lead ? open(lead) : navigate("admin"))}
+          >
+            {lead ? "Open assessment" : "Configure assessment"}
+          </button>
         </div>
-        <button
-          className="btn primary"
-          disabled={loading}
-          onClick={() => (lead ? open(lead) : navigate("admin"))}
-        >
-          {lead ? "Open assessment" : "Configure assessment"}
-        </button>
+        <Image
+          className="workbench-illustration"
+          src="/doodles/workbench.webp"
+          width={470}
+          height={300}
+          alt=""
+          unoptimized
+        />
       </header>
       <div className="register-layout">
         <section aria-labelledby="published-challenges">

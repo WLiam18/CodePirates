@@ -1,22 +1,29 @@
 import hashlib
+import json
 import os
 import re
 import secrets
 import time
 import uuid
 from typing import Annotated, Literal
+from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field, field_validator
 
-from .store import db, sql
+from .store import db, insert_session, sql
 
 router = APIRouter(prefix="/v1")
 KEY = "proofloop_account"
+DEMO_KEY = "proofloop_demo_workspace"
 SESSION_SECONDS = 14 * 86400
 PASSWORDS = PasswordHash.recommended()
 DUMMY_PASSWORD = PASSWORDS.hash(secrets.token_urlsafe())
+DEMO = json.loads(Path(__file__).with_name("demo_credentials.json").read_text())
+DEMO_PASSWORD_HASH = PASSWORDS.hash(DEMO["password"])
+DEMO_BY_EMAIL = {account["email"]: account for account in DEMO["accounts"]}
+DEMO_BY_ROLE = {account["role"]: account for account in DEMO["accounts"]}
 AdminKey = Annotated[str | None, Header(alias="X-Workspace-Key")]
 
 
@@ -78,7 +85,20 @@ class AvatarPreference(BaseModel):
 
 
 def user_view(row):
-    return dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar"), row))
+    user = dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar", "demo"), row))
+    user["demo"] = bool(user.get("demo"))
+    user["email"] = display_email(user["email"], user["workspace_id"], user["role"])
+    return user
+
+
+def demo_email(workspace_id, role):
+    return f"{workspace_id}-{role}@accounts.proofloop.test"
+
+
+def display_email(email, workspace_id, role):
+    if role in DEMO_BY_ROLE and email == demo_email(workspace_id, role):
+        return DEMO_BY_ROLE[role]["email"]
+    return email
 
 
 def current(request):
@@ -87,10 +107,11 @@ def current(request):
         return None
     with db() as connection:
         row = connection.execute(sql("""
-            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, d.id
             FROM account_sessions s JOIN users u ON u.id = s.user_id
             JOIN workspaces w ON w.id = u.workspace_id
             LEFT JOIN account_profiles p ON p.user_id = u.id
+            LEFT JOIN demo_workspaces d ON d.id = w.id
             WHERE s.token = ? AND s.expires > ?
         """), (digest(token), int(time.time()))).fetchone()
     return user_view(row) if row else None
@@ -114,13 +135,65 @@ def issue(connection, request, response, user_id):
     connection.execute(sql("DELETE FROM account_sessions WHERE expires <= ? AND user_id = ?"), (now, user_id))
     connection.execute(sql("INSERT INTO account_sessions (token, user_id, expires) VALUES (?, ?, ?)"),
                        (digest(token), user_id, now + SESSION_SECONDS))
-    response.set_cookie(KEY, token, max_age=SESSION_SECONDS, httponly=True, samesite="lax",
+    set_session_cookie(request, response, KEY, token)
+
+
+def set_session_cookie(request, response, key, value):
+    response.set_cookie(key, value, max_age=SESSION_SECONDS, httponly=True, samesite="lax",
                         secure=bool(os.getenv("PROOFLOOP_PROXY_TOKEN")) or request.url.scheme == "https")
+
+
+def provision_demo(connection, token):
+    workspace_id = uuid.uuid4().hex
+    connection.execute(sql("INSERT INTO workspaces (id, name) VALUES (?, ?)"), (workspace_id, "ProofLoop Demo"))
+    connection.execute(sql("INSERT INTO demo_workspaces (id, token) VALUES (?, ?)"), (workspace_id, digest(token)))
+    for identity in DEMO["accounts"]:
+        user_id = uuid.uuid4().hex
+        connection.execute(sql("""
+            INSERT INTO users (id, workspace_id, role, email, name, password_hash) VALUES (?, ?, ?, ?, ?, ?)
+        """), (user_id, workspace_id, identity["role"], demo_email(workspace_id, identity["role"]),
+               identity["name"], DEMO_PASSWORD_HASH))
+        connection.execute(sql("INSERT INTO account_profiles (user_id, avatar) VALUES (?, ?)"), (user_id, identity["avatar"]))
+    samples = connection.execute(sql("SELECT data FROM sessions WHERE id LIKE ? ORDER BY id LIMIT 5"), ("synthetic-%",)).fetchall()
+    for (data,) in samples:
+        record = json.loads(data)
+        record["id"] = uuid.uuid4().hex
+        record["access"] = secrets.token_urlsafe(32)
+        insert_session(connection, record)
+        connection.execute(sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, '')"),
+                           (record["id"], workspace_id))
+    return workspace_id
+
+
+def login_demo(payload, request, response):
+    if not PASSWORDS.verify(payload.password, DEMO_PASSWORD_HASH):
+        raise HTTPException(401, "Email or password is incorrect.")
+    token = request.cookies.get(DEMO_KEY, "")
+    role = DEMO_BY_EMAIL[payload.email]["role"]
+    with db() as connection:
+        existing = len(token) == 43 and connection.execute(
+            sql("SELECT id FROM demo_workspaces WHERE token = ?"), (digest(token),)).fetchone()
+        if existing:
+            workspace_id = existing[0]
+        else:
+            token = secrets.token_urlsafe(32)
+            workspace_id = provision_demo(connection, token)
+        row = connection.execute(sql("""
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, d.id
+            FROM users u JOIN workspaces w ON w.id = u.workspace_id
+            JOIN demo_workspaces d ON d.id = w.id LEFT JOIN account_profiles p ON p.user_id = u.id
+            WHERE u.email = ?
+        """), (demo_email(workspace_id, role),)).fetchone()
+        issue(connection, request, response, row[0])
+    set_session_cookie(request, response, DEMO_KEY, token)
+    return user_view(row)
 
 
 @router.post("/account/signup", status_code=201)
 def signup(payload: Signup, request: Request, response: Response):
     limit(request, "signup", 8)
+    if payload.email in DEMO_BY_EMAIL or payload.email.endswith("@accounts.proofloop.test"):
+        raise HTTPException(409, "Use the sign-in page for demo accounts.")
     workspace = payload.workspace.strip()
     if not payload.invitation and not workspace:
         raise HTTPException(422, "Enter a workspace name.")
@@ -156,11 +229,16 @@ def signup(payload: Signup, request: Request, response: Response):
 @router.post("/account/login")
 def login(payload: Login, request: Request, response: Response):
     limit(request, "login", 20)
+    if payload.email in DEMO_BY_EMAIL:
+        return login_demo(payload, request, response)
+    if payload.email.endswith("@accounts.proofloop.test"):
+        raise HTTPException(401, "Email or password is incorrect.")
     with db() as connection:
         row = connection.execute(sql("""
-            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, u.password_hash
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, d.id, u.password_hash
             FROM users u JOIN workspaces w ON w.id = u.workspace_id
-            LEFT JOIN account_profiles p ON p.user_id = u.id WHERE u.email = ?
+            LEFT JOIN account_profiles p ON p.user_id = u.id LEFT JOIN demo_workspaces d ON d.id = w.id
+            WHERE u.email = ?
         """), (payload.email,)).fetchone()
     valid = PASSWORDS.verify(payload.password, row[-1] if row else DUMMY_PASSWORD)
     if not row or not valid:
@@ -203,14 +281,16 @@ def logout(request: Request, response: Response):
 def team(request: Request):
     owner = require(request, admin=True)
     with db() as connection:
-        return [{"name": name, "email": email, "role": role} for name, email, role in connection.execute(
-            sql("SELECT name, email, role FROM users WHERE workspace_id = ? ORDER BY role, name"),
+        return [{"name": name, "email": display_email(email, owner["workspace_id"], role), "role": role} for name, email, role in connection.execute(
+            sql("SELECT name, email, role FROM users WHERE workspace_id = ? AND role <> 'candidate' ORDER BY role, name"),
             (owner["workspace_id"],))]
 
 
 @router.post("/team/invitations", status_code=201)
 def invite(payload: Invitation, request: Request):
     owner = require(request, admin=True)
+    if payload.email in DEMO_BY_EMAIL or payload.email.endswith("@accounts.proofloop.test"):
+        raise HTTPException(409, "Use a team member’s own email address for an invitation.")
     limit(request, "team-" + owner["workspace_id"], 30)
     token = secrets.token_urlsafe(32)
     expires = int(time.time()) + 7 * 86400

@@ -4,7 +4,7 @@ import Image from "next/image";
 import { Check, Save } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ErrorBox } from "./ui";
-import { request, type Account, type AvatarId } from "./types";
+import { request, roleLabel, type Account, type AvatarId } from "./types";
 
 const portraits = [
   ["round-glasses", "Round glasses"],
@@ -64,7 +64,7 @@ export function AccountProfile({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
-  const role = account.role === "admin" ? "Administrator" : "Evaluator";
+  const role = roleLabel[account.role];
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

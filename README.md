@@ -26,6 +26,18 @@ Set different random values for `ADMIN_ACCESS_KEY` and `EVALUATOR_ACCESS_KEY` in
 
 Open http://localhost:3000 to create an organization workspace or try a timed practice assessment. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. Open `/practice?mode=legacy` with the configured access keys to review them.
 
+### Demo sign-in
+
+On **Sign in**, choose **Administrator**, **Evaluator**, or **Candidate** under **Try a demo role**. You can also enter the credentials manually.
+
+| Role | Email |
+| --- | --- |
+| Administrator | `admin@demo.proofloop.test` |
+| Evaluator | `evaluator@demo.proofloop.test` |
+| Candidate | `candidate@demo.proofloop.test` |
+
+The public demo password is `ProofLoopDemo!2026` for all three. Each browser gets its own demo workspace, and **Switch demo role** keeps that workspace when you sign in as another demo user. Complete an attempt as the candidate, then switch to evaluator to review it. Seeded sample scorecards are copied into new demo workspaces when available.
+
 ### Individual assessments and placement drives
 
 Open **Assessments** to choose a published challenge and invite one candidate. Links and QR codes are valid immediately for seven days. The timer starts on check-in and the same link resumes the existing attempt. Results stay with the inviting workspace.

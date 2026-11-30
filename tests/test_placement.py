@@ -11,8 +11,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
-from api import store
-from api.main import app
+from api import accounts, store
+from api.catalog import TEMPLATES
+from api.main import app, initial
 
 
 def xlsx(rows):
@@ -175,3 +176,55 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(restored.json()["avatar"], "beanie")
         self.assertIsNone(self.owner.put(endpoint, json={"avatar": None}).json()["avatar"])
         self.assertIsNone(self.owner.get("/v1/account").json()["avatar"])
+
+    def test_demo_role_switch_shares_only_the_same_browser_workspace(self):
+        fixture = initial(TEMPLATES[0], "Sample review", synthetic=True)
+        fixture.update(id="synthetic-demo-test", stage="complete")
+        store.create_session(fixture)
+        browser = self.client()
+        another_browser = self.client()
+        sign_in = lambda client, role, password=accounts.DEMO["password"]: client.post(
+            "/v1/account/login", json={"email": accounts.DEMO_BY_ROLE[role]["email"], "password": password})
+        self.assertEqual(sign_in(browser, "admin", "wrong").status_code, 401)
+        admin = sign_in(browser, "admin")
+        self.assertEqual(admin.status_code, 200, admin.text)
+        workspace = admin.json()["workspace_id"]
+        self.assertTrue(admin.json()["demo"])
+        self.assertEqual(browser.get("/v1/admin/challenges").status_code, 200)
+        self.assertEqual(browser.get("/v1/candidate").status_code, 403)
+        samples = browser.get("/v1/evaluation").json()
+        self.assertEqual(len(samples), 1)
+        self.assertTrue(samples[0]["synthetic"])
+        self.assertNotEqual(samples[0]["id"], fixture["id"])
+        other = sign_in(another_browser, "admin")
+        self.assertNotEqual(other.json()["workspace_id"], workspace)
+        self.assertEqual(another_browser.get("/v1/evaluation/"+samples[0]["id"]).status_code, 404)
+        self.assertEqual(another_browser.post("/v1/account/login", json={
+            "email": accounts.demo_email(workspace, "admin"), "password": accounts.DEMO["password"],
+        }).status_code, 401)
+
+        candidate = sign_in(browser, "candidate").json()
+        self.assertEqual(candidate["workspace_id"], workspace)
+        self.assertEqual(candidate["role"], "candidate")
+        self.assertEqual(browser.get("/v1/evaluation").status_code, 403)
+        self.assertEqual(browser.get("/v1/admin/challenges").status_code, 403)
+        self.assertTrue(browser.get("/v1/candidate").json()["challenges"])
+        start = "/v1/candidate/challenges/retry-scheduler"
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            attempts = list(pool.map(lambda _: browser.post(start).json(), range(3)))
+        ids = {item["session"]["id"] for item in attempts}
+        self.assertEqual(len(ids), 1)
+        sid, = ids
+        headers = {"X-Session-Key": attempts[0]["access"]}
+        self.assertEqual(browser.get("/v1/sessions/"+sid, headers=headers).status_code, 200)
+        self.assertEqual(self.client().get("/v1/sessions/"+sid, headers=headers).status_code, 404)
+
+        evaluator = sign_in(browser, "evaluator").json()
+        self.assertEqual(evaluator["workspace_id"], workspace)
+        self.assertEqual(evaluator["role"], "evaluator")
+        self.assertEqual(browser.get("/v1/admin/challenges").status_code, 403)
+        self.assertEqual(browser.get("/v1/evaluation/"+sid).status_code, 200)
+        self.assertEqual(browser.get("/v1/sessions/"+sid, headers=headers).status_code, 404)
+        self.assertEqual(browser.post("/v1/account/logout").status_code, 204)
+        self.assertEqual(sign_in(browser, "candidate").json()["id"], candidate["id"])
+        self.assertEqual(browser.get("/v1/candidate/attempts/"+sid).json()["session"]["id"], sid)

@@ -1,0 +1,233 @@
+"use client";
+
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Clock3, CodeXml, Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  format,
+  languageName,
+  request,
+  stageName,
+  type Challenge,
+  type Session,
+} from "./types";
+import { ErrorBox, Modal, Pill } from "./ui";
+
+type Attempt = Pick<
+  Session,
+  "id" | "challenge" | "stage" | "deadline" | "started" | "score"
+>;
+type CandidateData = { challenges: Challenge[]; attempts: Attempt[] };
+type Opened = { access: string; session: Session };
+
+export function CandidateHome() {
+  const router = useRouter();
+  const [data, setData] = useState<CandidateData>();
+  const [selected, setSelected] = useState<Challenge>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let visible = true;
+    request<CandidateData>("/candidate")
+      .then((result) => {
+        if (visible) setData(result);
+      })
+      .catch((failure: Error) => {
+        if (visible) setError(failure.message);
+      });
+    return () => {
+      visible = false;
+    };
+  }, []);
+
+  async function open(path: string, method: "GET" | "POST") {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<Opened>(path, { method });
+      sessionStorage.setItem(
+        "proofloop-account-session",
+        JSON.stringify({ id: result.session.id, access: result.access }),
+      );
+      router.push("/practice?account=1");
+    } catch (failure) {
+      setError((failure as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <header className="studio-workbench-intro">
+        <div>
+          <h1>My assessments</h1>
+          <p>Choose a challenge, work with the assistant, and run the tests.</p>
+        </div>
+        <Image
+          className="workbench-illustration"
+          src="/doodles/workbench.webp"
+          width={470}
+          height={300}
+          alt=""
+          unoptimized
+        />
+      </header>
+      {!selected && <ErrorBox error={error} />}
+      <section className="dash-card" aria-labelledby="available-heading">
+        <div className="dash-card-title">
+          <h2 id="available-heading">Available challenges</h2>
+        </div>
+        {!data ? (
+          <div className="dash-empty">
+            <p>{error ? "Challenges unavailable." : "Loading challenges…"}</p>
+          </div>
+        ) : data.challenges.length ? (
+          <div className="candidate-challenges">
+            {data.challenges.map((challenge) => {
+              const active = data.attempts.find(
+                (attempt) =>
+                  attempt.challenge.id === challenge.id &&
+                  (attempt.stage === "build" || attempt.stage === "debug"),
+              );
+              return (
+                <article className="candidate-challenge" key={challenge.id}>
+                  <div>
+                    <h3>{challenge.title}</h3>
+                    <p>{challenge.description}</p>
+                    <div className="candidate-challenge-meta">
+                      <span>
+                        <CodeXml size={15} />
+                        {languageName(challenge.language)}
+                      </span>
+                      <span>
+                        <Clock3 size={15} />
+                        {challenge.minutes} min
+                      </span>
+                      <span>
+                        <Zap size={15} />
+                        {format(challenge.budget)} tokens
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    className="studio-btn accent"
+                    disabled={busy}
+                    onClick={() =>
+                      active
+                        ? void open("/candidate/attempts/" + active.id, "GET")
+                        : setSelected(challenge)
+                    }
+                  >
+                    {active ? "Resume" : "Start"} <ArrowRight size={16} />
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="dash-empty">
+            <p>No challenges are available yet.</p>
+          </div>
+        )}
+      </section>
+      {data && data.attempts.length > 0 && (
+        <section className="dash-card candidate-history">
+          <div className="dash-card-title">
+            <h2>My attempts</h2>
+          </div>
+          <div className="dash-table-wrap">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Challenge</th>
+                  <th>Status</th>
+                  <th>Score</th>
+                  <th aria-label="Open attempt" />
+                </tr>
+              </thead>
+              <tbody>
+                {data.attempts.map((attempt) => (
+                  <tr key={attempt.id}>
+                    <td>
+                      <strong>{attempt.challenge.title}</strong>
+                      <small>
+                        {new Date(attempt.started * 1000).toLocaleDateString()}
+                      </small>
+                    </td>
+                    <td>
+                      <Pill>{stageName(attempt.stage)}</Pill>
+                    </td>
+                    <td>
+                      {attempt.stage === "complete" ||
+                      attempt.stage === "expired"
+                        ? format(attempt.score.total) + " / 100"
+                        : "—"}
+                    </td>
+                    <td>
+                      <button
+                        className="table-link"
+                        disabled={busy}
+                        onClick={() =>
+                          void open("/candidate/attempts/" + attempt.id, "GET")
+                        }
+                      >
+                        Open <ArrowRight size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {selected && (
+        <Modal
+          title={selected.title}
+          close={() => {
+            if (!busy) {
+              setSelected(undefined);
+              setError("");
+            }
+          }}
+        >
+          <p>{selected.description}</p>
+          <p>
+            Your {selected.minutes}-minute timer starts when you enter the
+            workspace.
+          </p>
+          <ErrorBox error={error} />
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="studio-btn quiet"
+              disabled={busy}
+              onClick={() => {
+                setSelected(undefined);
+                setError("");
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="studio-btn accent"
+              disabled={busy}
+              onClick={() =>
+                void open(
+                  "/candidate/challenges/" + encodeURIComponent(selected.id),
+                  "POST",
+                )
+              }
+            >
+              {busy ? "Opening…" : "Enter workspace"} <ArrowRight size={16} />
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}

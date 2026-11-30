@@ -75,10 +75,14 @@ def save(record):
     if not store.save_session(record):
         raise HTTPException(409, "The session changed in another request. Refresh and retry.")
 
-def session(key, access):
+def session(key, access, request):
     record = store.get("sessions", key)
     if not record or record["synthetic"] or not hmac.compare_digest(record["access"], access or ""):
         raise HTTPException(404, "Candidate session could not be found.")
+    if record.get("account_id"):
+        user = accounts.current(request)
+        if not user or user["id"] != record["account_id"]:
+            raise HTTPException(404, "Candidate session could not be found.")
     return expire(record)
 
 def expire(record):
@@ -139,6 +143,8 @@ def workspace_scope(request, key, admin=False):
         raise HTTPException(403, "Sign in to your workspace to continue.")
     if admin and user["role"] != "admin":
         raise HTTPException(403, "Only workspace administrators can do this.")
+    if user["role"] not in ("admin", "evaluator"):
+        raise HTTPException(403, "Only administrators and evaluators can view scorecards.")
     return user["workspace_id"]
 
 def review_record(request, key, session_id):
@@ -293,13 +299,46 @@ def begin_drive(payload: drives.CheckIn, request: Request):
     record = expire(drives.redeem(payload, request, initial))
     return {"access": record["access"], "session": view(record)}
 
+def candidate_account(request):
+    user = accounts.require(request)
+    if user["role"] != "candidate":
+        raise HTTPException(403, "Sign in as a candidate to use this page.")
+    return user
+
+@app.get("/v1/candidate")
+def candidate_workspace(request: Request):
+    user = candidate_account(request)
+    challenges = store.workspace_challenges(user["workspace_id"])
+    attempts = sorted(store.candidate_records(user["id"]), key=lambda row: row["started"], reverse=True)
+    return {"challenges": [packed_challenge(row) for row in challenges.values() if row["published"]],
+            "attempts": [summary(expire(row), evaluator=False) for row in attempts]}
+
+@app.post("/v1/candidate/challenges/{slug}")
+def start_candidate_attempt(slug: str, request: Request):
+    user = candidate_account(request)
+    challenge = store.workspace_challenges(user["workspace_id"]).get(slug)
+    if not challenge or not challenge["published"]:
+        raise HTTPException(404, "This challenge is not available.")
+    record = initial(challenge, user["name"])
+    record["account_id"] = user["id"]
+    attempt = store.create_candidate_attempt(record, user["workspace_id"], user["id"])
+    return {"access": attempt["access"], "session": view(attempt)}
+
+@app.get("/v1/candidate/attempts/{session_id}")
+def candidate_attempt(session_id: str, request: Request):
+    user = candidate_account(request)
+    record = store.get("sessions", session_id)
+    if not record or record.get("account_id") != user["id"]:
+        raise HTTPException(404, "Candidate session could not be found.")
+    return {"access": record["access"], "session": view(expire(record))}
+
 @app.get("/v1/sessions/{key}")
-def read(key: str, access: CandidateKey = None):
-    return view(session(key, access))
+def read(key: str, request: Request, access: CandidateKey = None):
+    return view(session(key, access, request))
 
 @app.put("/v1/sessions/{key}/draft")
-def draft(key: str, payload: Draft, access: CandidateKey = None):
-    record = session(key, access)
+def draft(key: str, payload: Draft, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
     writable(record)
     code = record["code"] if record["stage"] == "debug" else payload.code
     adapter = payload.adapter if record["stage"] == "debug" else record["adapter"]
@@ -310,8 +349,8 @@ def draft(key: str, payload: Draft, access: CandidateKey = None):
     return {"saved": True}
 
 @app.post("/v1/sessions/{key}/integrity", status_code=204)
-def integrity(key: str, payload: Integrity, access: CandidateKey = None):
-    record = session(key, access)
+def integrity(key: str, payload: Integrity, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
     if len(record["events"]) < 500 and record["stage"] in ("build", "debug") and not active_operation(record):
         event(record, payload.type)
         save(record)
@@ -333,8 +372,8 @@ def selected_evidence(record, evidence_id):
     return []
 
 @app.post("/v1/sessions/{key}/estimate")
-def estimate(key: str, payload: Estimate, access: CandidateKey = None):
-    record = session(key, access)
+def estimate(key: str, payload: Estimate, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
     if record["stage"] == "build" and payload.code is not None:
         record["code"] = payload.code
     if record["stage"] == "debug" and payload.adapter is not None:
@@ -345,8 +384,8 @@ def estimate(key: str, payload: Estimate, access: CandidateKey = None):
             "budget": {"can_send": quote["can_send"]}}
 
 @app.post("/v1/sessions/{key}/prompt")
-def prompt(key: str, payload: Prompt, access: CandidateKey = None, groq_key: GroqKey = None):
-    record = session(key, access)
+def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = None, groq_key: GroqKey = None):
+    record = session(key, access, request)
     if payload.request_id and any(turn.get("request_id") == payload.request_id for turn in record["turns"]):
         return view(record)
     writable(record)
@@ -376,8 +415,8 @@ def prompt(key: str, payload: Prompt, access: CandidateKey = None, groq_key: Gro
     return view(record)
 
 @app.post("/v1/sessions/{key}/apply/{turn_id}")
-def apply(key: str, turn_id: str, access: CandidateKey = None):
-    record = session(key, access)
+def apply(key: str, turn_id: str, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
     writable(record)
     turn = next((turn for turn in record["turns"] if turn["id"] == turn_id), None)
     if not turn or not turn["code"] or intelligence.turn_stage(turn) != record["stage"]:
@@ -404,8 +443,8 @@ def log_run(record, rows, label):
     event(record, label, run_id=run["id"], revision_id=run["revision_id"])
 
 @app.post("/v1/sessions/{key}/run")
-def run(key: str, access: CandidateKey = None):
-    record = session(key, access)
+def run(key: str, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
     lock(record, "run")
     suite = [row for row in record["challenge"]["cases"] if not row["hidden"] and (record["stage"] != "debug" or row["debug"])]
     log_run(record, run_suite(record, suite), "Public tests run")
@@ -414,8 +453,8 @@ def run(key: str, access: CandidateKey = None):
     return view(record)
 
 @app.post("/v1/sessions/{key}/submit")
-def submit(key: str, final: bool = False, access: CandidateKey = None):
-    record = session(key, access)
+def submit(key: str, request: Request, final: bool = False, access: CandidateKey = None):
+    record = session(key, access, request)
     lock(record, "submit")
     cases = record["challenge"]["cases"]
     if record["stage"] == "build":

@@ -159,11 +159,17 @@ export type Account = {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "evaluator";
+  role: "admin" | "evaluator" | "candidate";
   workspace_id: string;
   workspace: string;
   avatar?: AvatarId | null;
+  demo?: boolean;
 };
+export const roleLabel = {
+  admin: "Administrator",
+  evaluator: "Evaluator",
+  candidate: "Candidate",
+} as const;
 export type Estimate = {
   context: Pick<Context, "compact">;
   hint: string;

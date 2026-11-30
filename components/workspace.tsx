@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { loader } from "@monaco-editor/react";
+import { loader, type Monaco } from "@monaco-editor/react";
 import {
   Bot,
   Check,
@@ -51,6 +51,28 @@ const DiffEditor = dynamic(
     loading: () => <div className="editor-loading">Loading changes…</div>,
   },
 );
+
+function defineEditorTheme(monaco: Monaco) {
+  monaco.editor.defineTheme("proofloop", {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "5338AE" },
+      { token: "string", foreground: "2A634F" },
+      { token: "comment", foreground: "686178", fontStyle: "italic" },
+      { token: "number", foreground: "924130" },
+    ],
+    colors: {
+      "editor.background": "#FFFCF7",
+      "editor.foreground": "#252438",
+      "editor.lineHighlightBackground": "#F2EEFA",
+      "editorLineNumber.foreground": "#706880",
+      "editorLineNumber.activeForeground": "#4334A6",
+      "editor.selectionBackground": "#E3D9FE",
+      "editorCursor.foreground": "#403ACB",
+    },
+  });
+}
 const instructions =
   "Describe the change you want, or attach a failing test for targeted help.";
 
@@ -438,7 +460,8 @@ export function Workspace({
           </div>
           <Editor
             height="350px"
-            theme="vs-dark"
+            theme="proofloop"
+            beforeMount={defineEditorTheme}
             language={session.challenge.language}
             path={sid + "/" + file + "." + ext}
             value={file === "adapter" ? adapter : code}
@@ -662,7 +685,8 @@ export function Workspace({
           <p>{proposal.message}</p>
           <DiffEditor
             height="350px"
-            theme="vs-dark"
+            theme="proofloop"
+            beforeMount={defineEditorTheme}
             language={session.challenge.language}
             original={proposal.stage === "debug" ? adapter : code}
             modified={proposal.code}
@@ -706,7 +730,8 @@ export function Workspace({
           </p>
           <DiffEditor
             height="350px"
-            theme="vs-dark"
+            theme="proofloop"
+            beforeMount={defineEditorTheme}
             language={session.challenge.language}
             original={file === "adapter" ? snapshot.adapter : snapshot.code}
             modified={file === "adapter" ? adapter : code}

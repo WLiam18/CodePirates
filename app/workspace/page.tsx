@@ -22,10 +22,12 @@ import {
   PlacementDrives,
 } from "../../components/placement";
 import { AccountAvatar, AccountProfile } from "../../components/profile";
+import { CandidateHome } from "../../components/candidate-home";
 import { ErrorBox } from "../../components/ui";
 import {
   request,
   RequestError,
+  roleLabel,
   type Account,
   type Challenge,
   type Summary,
@@ -33,6 +35,7 @@ import {
 
 const navigation = [
   { id: "assessments", label: "Assessments", icon: ListChecks },
+  { id: "candidate", label: "My assessments", icon: CodeXml },
   { id: "challenges", label: "Challenges", icon: CodeXml },
   { id: "scorecards", label: "Scorecards", icon: ChartNoAxesColumn },
   { id: "drives", label: "Placement drives", icon: CalendarDays },
@@ -42,6 +45,18 @@ const navigation = [
 
 type Tab = (typeof navigation)[number]["id"];
 type Review = { id: string; title: string };
+const tabsByRole: Record<Account["role"], Tab[]> = {
+  admin: [
+    "assessments",
+    "challenges",
+    "scorecards",
+    "drives",
+    "team",
+    "profile",
+  ],
+  evaluator: ["scorecards", "profile"],
+  candidate: ["candidate", "profile"],
+};
 
 export default function WorkspacePage() {
   const router = useRouter();
@@ -59,7 +74,7 @@ export default function WorkspacePage() {
         const account = await request<Account>("/account");
         if (active) {
           setUser(account);
-          setTab(account.role === "admin" ? "assessments" : "scorecards");
+          setTab(tabsByRole[account.role][0]);
           setError("");
         }
       } catch (failure) {
@@ -114,6 +129,7 @@ export default function WorkspacePage() {
       </main>
     );
   const administrator = user.role === "admin";
+  const allowedTabs = tabsByRole[user.role];
 
   return (
     <div className="dashboard">
@@ -123,17 +139,12 @@ export default function WorkspacePage() {
           <span>{user.workspace.slice(0, 1).toUpperCase()}</span>
           <div>
             <strong>{user.workspace}</strong>
-            <small>Hiring workspace</small>
+            <small>{user.demo ? "Demo workspace" : "Hiring workspace"}</small>
           </div>
         </div>
         <nav aria-label="Hiring workspace">
           {navigation
-            .filter(
-              (item) =>
-                administrator ||
-                item.id === "scorecards" ||
-                item.id === "profile",
-            )
+            .filter((item) => allowedTabs.includes(item.id))
             .map(({ id, icon: Icon, label }) => (
               <button
                 key={id}
@@ -149,14 +160,21 @@ export default function WorkspacePage() {
             ))}
         </nav>
         <div className="dash-sidebar-footer">
-          <Link href="/practice">
-            <CodeXml size={17} /> Try an assessment <ArrowUpRight size={13} />
-          </Link>
+          {user.demo ? (
+            <Link href="/sign-in" className="demo-role-switch">
+              <CircleUserRound size={17} /> Switch demo role{" "}
+              <ArrowUpRight size={13} />
+            </Link>
+          ) : (
+            <Link href="/practice">
+              <CodeXml size={17} /> Try an assessment <ArrowUpRight size={13} />
+            </Link>
+          )}
           <div className="dash-identity">
             <AccountAvatar name={user.name} avatar={user.avatar} />
             <div>
               <strong>{user.name}</strong>
-              <small>{administrator ? "Administrator" : "Evaluator"}</small>
+              <small>{roleLabel[user.role]}</small>
             </div>
             <button
               className="dash-icon"
@@ -181,6 +199,9 @@ export default function WorkspacePage() {
         </header>
         <main className="dashboard-main">
           <ErrorBox error={error} />
+          {user.role === "candidate" && tab === "candidate" && (
+            <CandidateHome />
+          )}
           {administrator && tab === "assessments" && (
             <AssessmentInvitations
               onReview={(id, title) => {
@@ -198,7 +219,7 @@ export default function WorkspacePage() {
             />
           )}
           {administrator && tab === "challenges" && <ChallengeAdmin />}
-          {tab === "scorecards" && (
+          {tab === "scorecards" && allowedTabs.includes("scorecards") && (
             <>
               {review && (
                 <div className="dash-filter">

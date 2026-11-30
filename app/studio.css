@@ -1,15 +1,4 @@
 /* ProofLoop product surfaces */
-:root {
-  --studio-ink: #171728;
-  --studio-night: #1b1b32;
-  --studio-canvas: #faf9f6;
-  --studio-muted: #575766;
-  --studio-line: #dedee7;
-  --studio-accent: #403acb;
-  --studio-accent-dark: #312bad;
-  --studio-lime: #e4fb9d;
-  --studio-lavender: #eeecff;
-}
 .public-site,
 .portal-layout,
 .dashboard {
@@ -727,7 +716,7 @@
   min-height: 100svh;
   display: grid;
   grid-template-columns: 225px minmax(0, 1fr);
-  background: #f9f9fb;
+  background: var(--studio-canvas);
 }
 .dash-sidebar {
   position: sticky;
@@ -1525,16 +1514,6 @@
 }
 
 .practice-shell {
-  --ink: var(--studio-ink);
-  --paper: #f9f9fb;
-  --surface: #f0eff6;
-  --wash: var(--studio-lavender);
-  --accent: var(--studio-accent);
-  --accent-deep: var(--studio-accent-dark);
-  --radius: 7px;
-  --rule: var(--studio-line);
-  --muted: var(--studio-muted);
-  --subtle: #616076;
   min-height: 100svh;
   color: var(--ink);
   background: var(--paper);
@@ -1996,5 +1975,217 @@
   }
   .profile-form {
     padding: 13px;
+  }
+}
+
+/* Shared assessment surfaces */
+.portal-demo {
+  border-top: 1px solid var(--studio-line);
+  padding-top: 13px;
+  margin-top: 17px;
+}
+.portal-demo h2 {
+  margin-bottom: 8px;
+  font-size: 17px;
+}
+.portal-demo-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.portal-demo-roles .studio-btn {
+  min-height: 38px;
+  gap: 5px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+.portal-demo-roles svg {
+  color: var(--studio-accent);
+}
+
+.studio-workbench-intro {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.48fr);
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px 24px;
+  min-height: 186px;
+  padding: 20px clamp(17px, 3.5vw, 40px);
+  margin-bottom: 21px;
+  border: 1px solid #ded6ec;
+  border-radius: 13px;
+  background-color: #f2edfb;
+  background-image:
+    linear-gradient(#a297d01a 1px, transparent 1px),
+    linear-gradient(90deg, #a297d01a 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.studio-workbench-intro h1 {
+  font-size: clamp(31px, 4.6vw, 58px);
+  letter-spacing: -0.055em;
+  text-wrap: wrap;
+}
+.studio-workbench-intro p {
+  margin-top: 7px;
+  color: var(--studio-muted);
+}
+.studio-workbench-intro .studio-btn {
+  margin-top: 14px;
+}
+.workbench-illustration {
+  justify-self: end;
+  width: min(100%, 252px);
+  height: auto;
+}
+.candidate-challenges {
+  display: grid;
+}
+.candidate-challenge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+}
+.candidate-challenge + .candidate-challenge {
+  border-top: 1px solid var(--studio-line);
+}
+.candidate-challenge h3 {
+  line-height: 1.25;
+  font-size: 18px;
+}
+.candidate-challenge p {
+  max-width: 680px;
+  font-size: 14px;
+  margin-top: 4px;
+}
+.candidate-challenge .studio-btn {
+  flex: none;
+}
+.candidate-challenge-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 11px;
+  margin-top: 8px;
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+.candidate-challenge-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.candidate-challenge-meta svg {
+  color: var(--studio-accent);
+}
+.candidate-history {
+  margin-top: 15px;
+}
+.session-back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  margin-right: 3px;
+  color: var(--studio-accent);
+  font-weight: 600;
+  font-size: 13px;
+  text-decoration: none;
+}
+.session-back-link:hover {
+  text-decoration: underline;
+}
+.practice-shell .topbar {
+  background: var(--studio-canvas);
+  border-bottom-color: #e4e1db;
+}
+.practice-shell .register-layout > section,
+.practice-shell .assessment-reference {
+  border: 1px solid var(--studio-line);
+  border-radius: 11px;
+  background: #fff;
+}
+.practice-shell .assessment-reference {
+  padding: 15px;
+}
+.practice-shell .register-layout > section {
+  padding: 12px 0 0;
+  overflow: hidden;
+}
+.practice-shell .register-heading {
+  padding-inline: 13px;
+  margin-bottom: 8px;
+}
+.practice-shell .register-table {
+  border-inline: 0;
+  border-bottom: 0;
+}
+.assessment-heading {
+  overflow: hidden;
+  padding: 16px clamp(13px, 2.6vw, 32px);
+  border: 1px solid #4537b7;
+  border-radius: 12px;
+  background-color: #3833bb;
+  background-image:
+    linear-gradient(#a39af527 1px, transparent 1px),
+    linear-gradient(90deg, #a39af527 1px, transparent 1px);
+  background-size: 25px 25px;
+  color: #fff;
+}
+.assessment-heading h1 {
+  font-size: clamp(25px, 3.3vw, 42px);
+  letter-spacing: -0.045em;
+}
+.assessment-meta,
+.assessment-meta > span {
+  color: #f1eeff;
+}
+.assessment-meta > span {
+  border-inline-start-color: #c2b8f5;
+}
+.assessment-heading .pill {
+  background: var(--white);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.assessment-heading .timer {
+  color: var(--studio-ink);
+  border-radius: 8px;
+}
+.assessment-heading .timer.low {
+  color: var(--danger);
+}
+.workspace-grid {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.phase-banner {
+  border-radius: 8px;
+}
+.token-card {
+  background: #f4f1fc;
+}
+
+@media (max-width: 640px) {
+  .studio-workbench-intro {
+    grid-template-columns: minmax(0, 1fr) minmax(59px, 0.35fr);
+    gap: 4px 8px;
+    min-height: 130px;
+  }
+  .studio-workbench-intro p {
+    font-size: 14px;
+  }
+  .candidate-challenge {
+    flex-wrap: wrap;
+    padding: 11px;
+  }
+  .session-back-link {
+    font-size: 12px;
+  }
+  .dash-sidebar-footer > .demo-role-switch {
+    display: flex;
+    margin-top: 3px;
   }
 }

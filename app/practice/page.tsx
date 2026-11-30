@@ -65,6 +65,7 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [drive, setDrive] = useState(false);
+  const [accountSession, setAccountSession] = useState(false);
   const [legacy, setLegacy] = useState(false);
 
   function refresh() {
@@ -78,11 +79,15 @@ export default function Page() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const slug = params.get("challenge");
-    const invited = params.get("drive") === "1";
-    const storageKey = invited
-      ? "proofloop-drive-session"
-      : "proofloop-session";
+    const fromAccount = params.get("account") === "1";
+    const invited = params.get("drive") === "1" || fromAccount;
+    const storageKey = fromAccount
+      ? "proofloop-account-session"
+      : invited
+        ? "proofloop-drive-session"
+        : "proofloop-session";
     setDrive(invited);
+    setAccountSession(fromAccount);
     setLegacy(params.get("mode") === "legacy");
     let retry: ReturnType<typeof setTimeout> | undefined;
     let resumeRetry: ReturnType<typeof setTimeout> | undefined;
@@ -271,6 +276,11 @@ export default function Page() {
           )}
         </div>
         <div className="utility-nav">
+          {accountSession && (
+            <Link className="session-back-link" href="/workspace">
+              My assessments
+            </Link>
+          )}
           <span className="service-state" role="status">
             {online ? "API online" : loadFailed ? "API offline" : "Connecting"}
           </span>
@@ -319,10 +329,14 @@ export default function Page() {
                 <h1>
                   {loading
                     ? "Opening your assessment…"
-                    : "Placement assessment"}
+                    : "Assessment workspace"}
                 </h1>
                 {!loading && (
-                  <Link href="/join">Return to candidate check-in</Link>
+                  <Link href={accountSession ? "/workspace" : "/join"}>
+                    {accountSession
+                      ? "Return to my assessments"
+                      : "Return to candidate check-in"}
+                  </Link>
                 )}
               </div>
             ) : (

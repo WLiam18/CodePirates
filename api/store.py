@@ -34,6 +34,7 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS demo_workspaces (id TEXT PRIMARY KEY REFERENCES workspaces(id), token TEXT UNIQUE NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, role TEXT NOT NULL, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS account_profiles (user_id TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS account_sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires BIGINT NOT NULL)")
@@ -46,6 +47,8 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS drive_invites (code TEXT PRIMARY KEY, drive_id TEXT NOT NULL, candidate TEXT NOT NULL, challenge_id TEXT NOT NULL, session_id TEXT UNIQUE)")
         connection.execute("CREATE INDEX IF NOT EXISTS drive_invites_drive ON drive_invites (drive_id)")
         connection.execute("CREATE TABLE IF NOT EXISTS session_workspaces (session_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, drive_id TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS candidate_attempts (session_id TEXT PRIMARY KEY REFERENCES sessions(id), user_id TEXT NOT NULL REFERENCES users(id))")
+        connection.execute("CREATE INDEX IF NOT EXISTS candidate_attempts_user ON candidate_attempts (user_id)")
         connection.execute("CREATE INDEX IF NOT EXISTS session_workspaces_owner ON session_workspaces (workspace_id, drive_id)")
         for challenge in TEMPLATES:
             connection.execute(sql("INSERT INTO challenges (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
@@ -98,6 +101,32 @@ def session_workspace(session_id):
     with db() as connection:
         row = connection.execute(sql("SELECT workspace_id FROM session_workspaces WHERE session_id = ?"), (session_id,)).fetchone()
     return row[0] if row else None
+
+def candidate_records(user_id):
+    with db() as connection:
+        rows = connection.execute(sql("""
+            SELECT s.data, s.revision FROM candidate_attempts a JOIN sessions s ON s.id = a.session_id
+            WHERE a.user_id = ?
+        """), (user_id,))
+        return [{**json.loads(data), "_revision": revision} for data, revision in rows]
+
+def create_candidate_attempt(record, workspace_id, user_id):
+    with db() as connection:
+        # Lock the account while checking for a resumable attempt and inserting its replacement.
+        connection.execute(sql("UPDATE users SET name = name WHERE id = ?"), (user_id,))
+        rows = connection.execute(sql("""
+            SELECT s.data FROM candidate_attempts a JOIN sessions s ON s.id = a.session_id WHERE a.user_id = ?
+        """), (user_id,))
+        for (data,) in rows:
+            existing = json.loads(data)
+            if (existing["challenge"]["id"] == record["challenge"]["id"] and existing["stage"] in ("build", "debug")
+                    and existing["deadline"] > record["started"]):
+                return existing
+        insert_session(connection, record)
+        connection.execute(sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, '')"),
+                           (record["id"], workspace_id))
+        connection.execute(sql("INSERT INTO candidate_attempts (session_id, user_id) VALUES (?, ?)"), (record["id"], user_id))
+    return record
 
 def workspace_challenges(workspace_id):
     records = {challenge["id"]: {**challenge, "published": True} for challenge in TEMPLATES}

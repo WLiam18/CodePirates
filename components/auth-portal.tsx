@@ -10,11 +10,26 @@ import {
   CodeXml,
   ScanLine,
   ShieldCheck,
+  ListChecks,
+  ChartNoAxesColumn,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
 import { ErrorBox } from "./ui";
-import { request, type Account, type Credentials, type Session } from "./types";
+import demo from "../api/demo_credentials.json";
+import {
+  request,
+  RequestError,
+  type Account,
+  type Credentials,
+  type Session,
+} from "./types";
+
+const roleIcons = {
+  admin: ListChecks,
+  evaluator: ChartNoAxesColumn,
+  candidate: CodeXml,
+};
 
 type CheckIn = {
   name: string;
@@ -75,6 +90,37 @@ export function AuthPortal({
             : {}),
         },
       });
+      router.replace("/workspace");
+    } catch (failure) {
+      setError((failure as Error).message);
+      setBusy(false);
+    }
+  }
+
+  async function startDemo(email: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await request<Account>("/account/login", {
+            method: "POST",
+            data: { email, password: demo.password },
+          });
+          break;
+        } catch (failure) {
+          if (
+            !(failure instanceof RequestError) ||
+            !failure.retryAfter ||
+            attempt >= 8
+          )
+            throw failure;
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, failure.retryAfter * 1000),
+          );
+        }
+      }
       router.replace("/workspace");
     } catch (failure) {
       setError((failure as Error).message);
@@ -155,7 +201,7 @@ export function AuthPortal({
                 ? invitation
                   ? "Create your evaluator account using the email on your invitation."
                   : "Set up your hiring team’s assessment workspace."
-                : "Sign in to manage assessments and review candidate results."}
+                : "Sign in to run, review, or take an assessment."}
           </p>
           {join ? (
             <>
@@ -296,6 +342,32 @@ export function AuthPortal({
                   <ArrowRight size={17} />
                 </button>
               </form>
+              {!signup && (
+                <section
+                  className="portal-demo"
+                  aria-labelledby="demo-access-title"
+                >
+                  <h2 id="demo-access-title">Try a demo role</h2>
+                  <div className="portal-demo-roles">
+                    {demo.accounts.map((account) => {
+                      const Icon =
+                        roleIcons[account.role as keyof typeof roleIcons];
+                      return (
+                        <button
+                          key={account.role}
+                          type="button"
+                          className="studio-btn quiet"
+                          disabled={busy}
+                          onClick={() => void startDemo(account.email)}
+                        >
+                          <Icon size={16} />
+                          {account.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
               <p className="portal-switch">
                 {signup ? "Already have an account?" : "New to ProofLoop?"}{" "}
                 <Link href={signup ? "/sign-in" : "/sign-up"}>
