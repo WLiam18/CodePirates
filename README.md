@@ -58,9 +58,11 @@ Use **Placement drives** when hiring teams want to run a scheduled batch:
 
 ### Prompt Circuit
 
-Open **Game modes** at `/games`, host a room, and share the six-character code or invite link with up to five other racers. The server starts the same 150-second round for everyone. Each racer gets three prompts. Groq receives the player's instructions and the runner checks the generated Python against six checkpoints. The race needs a server-side `GROQ_API_KEY` and the same isolated runner as assessments.
+Open **Game modes** at `/games` to pick one of three cars and take an untimed solo practice lap or host a two-player duel. Share the six-character code or invite link to fill the second seat. The **Garage** link saves your seat in the current tab, so **Resume room** restores the same driver and host role.
 
-The race awards 60 points for six specific requirements stated in the prompt and 40 points for passing the checkpoints. Each racer's best attempt counts, with ties resolved by submission time. Live standings show scores and race status. A player's prompts, code, and detailed feedback stay in their own attempt reports.
+The 3D cars drive two laps around Solstice Circuit. At each of five gates, choose the best of three prompts alongside the moving track. Each gate awards 0, 10, or 20 points and converts those points into an on-track boost. The server synchronizes the gate clock, car selections, locked-in status, and scores. The highest total wins, with equal scores sharing the win. The curated prompt bank and debrief make the game playable without a model call. The full assessments still use the configured AI provider.
+
+The original glTF assets and garage renders can be regenerated with `blender -b -t 4 -P scripts/circuit_assets.py`.
 
 ### Scoring and token accounting
 

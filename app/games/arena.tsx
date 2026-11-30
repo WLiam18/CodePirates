@@ -1,0 +1,693 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  ChevronDown,
+  Flag,
+  Keyboard,
+  Radio,
+  Trophy,
+  Zap,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  assetRoot,
+  carInfo,
+  duelLaps,
+  progressFor,
+  type CameraView,
+  type CarId,
+  type Driver,
+  type FrameSource,
+  type PromptGate,
+  type RaceRoom,
+  type Receipt,
+  type TutorialQuestion,
+} from "./race-model";
+
+export const CourseScene = dynamic(() => import("./track-scene"), {
+  ssr: false,
+  loading: () => (
+    <div className="pc-track">
+      <div className="pc-course-poster" />
+    </div>
+  ),
+});
+
+type OptionsProps = {
+  task: string;
+  choices: string[];
+  choice: number | null;
+  disabled?: boolean;
+  onChoose: (index: number) => void;
+};
+
+function PromptOptions({
+  task,
+  choices,
+  choice,
+  disabled,
+  onChoose,
+}: OptionsProps) {
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.repeat)
+        return;
+      if (
+        event.target instanceof HTMLElement &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)
+      )
+        return;
+      if (choice === null && !disabled && ["1", "2", "3"].includes(event.key)) {
+        onChoose(Number(event.key) - 1);
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [choice, disabled, onChoose]);
+
+  return (
+    <>
+      <p className="pc-task">{task}</p>
+      <ol className="pc-options" aria-label="Prompt options">
+        {choices.map((option, index) => (
+          <li key={option}>
+            <button
+              type="button"
+              className={choice === index ? "is-chosen" : undefined}
+              disabled={disabled || choice !== null}
+              onClick={() => onChoose(index)}
+            >
+              <kbd>{index + 1}</kbd>
+              <span>{option}</span>
+              {choice === index && <Check size={16} aria-label="Selected" />}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function CameraSwitch({
+  camera,
+  change,
+}: {
+  camera: CameraView;
+  change: (view: CameraView) => void;
+}) {
+  return (
+    <div className="pc-camera">
+      <Camera size={16} aria-hidden="true" />
+      <button
+        type="button"
+        aria-pressed={camera === "chase"}
+        onClick={() => change("chase")}
+      >
+        Chase
+      </button>
+      <button
+        type="button"
+        aria-pressed={camera === "track"}
+        onClick={() => change("track")}
+      >
+        Track
+      </button>
+    </div>
+  );
+}
+
+function CourseDisplay({
+  frame,
+  camera,
+  change,
+  status,
+  children,
+}: {
+  frame: FrameSource;
+  camera: CameraView;
+  change: (view: CameraView) => void;
+  status: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="pc-playfield">
+      <div className="pc-field-top">
+        <span>
+          <Flag size={15} aria-hidden="true" /> Solstice Circuit
+        </span>
+        <span>{status}</span>
+      </div>
+      <div className="pc-stage">
+        <CourseScene frame={frame} />
+        {children}
+      </div>
+      <div className="pc-field-bottom">
+        <span>Camera view</span>
+        <CameraSwitch camera={camera} change={change} />
+      </div>
+    </div>
+  );
+}
+
+function DriverStrip({
+  residents,
+  own,
+  room,
+  elapsed,
+}: {
+  residents: Driver[];
+  own: string;
+  room: RaceRoom;
+  elapsed: number;
+}) {
+  return (
+    <ol className="pc-drivers" aria-label="Live drivers">
+      {residents.map((driver) => {
+        const percent = Math.floor(progressFor(room, driver, elapsed) * 100);
+        return (
+          <li
+            key={driver.id}
+            className={driver.lane === 0 ? "pc-lane-a" : "pc-lane-b"}
+          >
+            <img
+              src={assetRoot + driver.car + ".webp"}
+              alt=""
+              width={103}
+              height={60}
+            />
+            <div>
+              <p>
+                <strong>{driver.name}</strong>
+                {driver.id === own && <small> You</small>}
+              </p>
+              <span>
+                {driver.answered ? "Prompt locked" : carInfo(driver.car).name}
+              </span>
+            </div>
+            <strong className="pc-points">
+              {driver.score}
+              <small> pts</small>
+            </strong>
+            <progress
+              aria-label={driver.name + " race progress"}
+              max={100}
+              value={percent}
+            />
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function CoachNote({ receipt }: { receipt: Receipt }) {
+  return (
+    <div className="pc-coach">
+      <span className="pc-boost">
+        <Zap size={16} />{" "}
+        {receipt.points ? "+" + receipt.points + " points" : "0 points"}
+      </span>
+      <h3>{receipt.skill}</h3>
+      <p>{receipt.feedback}</p>
+      {receipt.points < 20 && (
+        <p className="pc-best">
+          <strong>A stronger prompt</strong>
+          {receipt.best}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LiveGate({
+  gate,
+  choice,
+  pending,
+  seconds,
+  room,
+  onChoose,
+}: {
+  gate: PromptGate;
+  choice: number | null;
+  pending: boolean;
+  seconds: number;
+  room: RaceRoom;
+  onChoose: (index: number) => void;
+}) {
+  const left = Math.max(0, Math.ceil(seconds));
+  return (
+    <>
+      <div className="pc-panel-bar">
+        <span>
+          Prompt {gate.index + 1} of {room.gate_count}
+        </span>
+        <span
+          className={left <= 4 && choice === null ? "pc-time-low" : undefined}
+        >
+          {left}s
+        </span>
+      </div>
+      <div className="pc-panel-content">
+        <h2>Which prompt works best?</h2>
+        <PromptOptions
+          task={gate.task}
+          choices={gate.choices}
+          choice={choice}
+          disabled={pending || left === 0}
+          onChoose={onChoose}
+        />
+        <p className="pc-panel-hint" role="status">
+          {choice !== null ? (
+            <>
+              <Check size={14} /> Locked in. Boosts apply when the gate closes.
+            </>
+          ) : pending ? (
+            <>Locking your choice…</>
+          ) : (
+            <>
+              <Keyboard size={15} /> Choose a prompt or press 1, 2, or 3.
+            </>
+          )}
+        </p>
+      </div>
+    </>
+  );
+}
+
+function RaceResult({
+  room,
+  toGarage,
+}: {
+  room: RaceRoom;
+  toGarage: () => void;
+}) {
+  const winner = room.players.find((driver) => driver.id === room.winners[0]);
+  const tied = room.winners.length > 1;
+  return (
+    <section className="pc-finish" aria-labelledby="pc-result">
+      <div>
+        <Trophy size={25} aria-hidden="true" />
+        <h2 id="pc-result">
+          {tied ? "Photo finish. It’s a tie." : winner?.name + " wins"}
+        </h2>
+        <p>
+          {tied
+            ? "Both drivers earned " + winner?.score + " points."
+            : winner?.score + " of 100 prompt points"}
+        </p>
+      </div>
+      <button className="pc-secondary" type="button" onClick={toGarage}>
+        Back to garage <ArrowRight size={16} />
+      </button>
+    </section>
+  );
+}
+
+export function RaceArena({
+  room,
+  serverTime,
+  connected,
+  busy,
+  error,
+  onChoose,
+  toGarage,
+}: {
+  room: RaceRoom;
+  serverTime: (now?: number) => number;
+  connected: boolean;
+  busy: string;
+  error: string;
+  onChoose: (gate: number, choice: number) => void;
+  toGarage: () => void;
+}) {
+  const [camera, setCamera] = useState<CameraView>("chase");
+  const [clock, setClock] = useState(serverTime);
+  const starts = room.starts ?? 0;
+  const state = room.state;
+  const elapsed = Math.max(0, clock - starts);
+  const latest = room.you.receipts.at(-1);
+  const revisedGate = room.gate && clock < room.gate.closes ? room.gate : null;
+  const targetGate =
+    room.timing.first + room.you.receipts.length * room.timing.interval;
+  const inGrid = state === "countdown";
+  const finished = state === "results";
+  const raceView = inGrid || finished ? "track" : camera;
+  const own = room.players.find((driver) => driver.id === room.you.id);
+  const lap = own
+    ? Math.min(
+        duelLaps,
+        Math.floor(progressFor(room, own, elapsed) * duelLaps) + 1,
+      )
+    : 1;
+
+  useEffect(() => {
+    const update = () => setClock(serverTime());
+    update();
+    if (finished) return;
+    const timer = window.setInterval(update, 150);
+    return () => window.clearInterval(timer);
+  }, [serverTime, finished]);
+
+  const frame: FrameSource = useRef(() => ({
+    cars: [],
+    focus: "",
+    view: "track",
+  }));
+  frame.current = (now) => {
+    const sinceStart = serverTime(now) - starts;
+    return {
+      focus: room.you.id,
+      view: raceView,
+      cars: room.players.map((driver) => {
+        const last = driver.boosts.length - 1;
+        const triggered =
+          room.timing.first + last * room.timing.interval + room.timing.window;
+        return {
+          id: driver.id,
+          lane: driver.lane,
+          car: driver.car,
+          progress: finished
+            ? duelLaps + 0.018
+            : progressFor(room, driver, sinceStart) * (duelLaps + 0.018),
+          boosting:
+            !finished && driver.boosts[last] > 0 && sinceStart - triggered < 5,
+        };
+      }),
+    };
+  };
+
+  return (
+    <>
+      <header className="pc-arena-head">
+        <div>
+          <button className="pc-text-button" type="button" onClick={toGarage}>
+            <ArrowLeft size={15} /> Garage
+          </button>
+          <h1>Solstice Circuit</h1>
+        </div>
+        <span className="pc-live">
+          <Radio size={16} />{" "}
+          {finished ? "Race complete" : connected ? "Live" : "Reconnecting…"}
+        </span>
+      </header>
+      <DriverStrip
+        residents={room.players}
+        own={room.you.id}
+        room={room}
+        elapsed={elapsed}
+      />
+      <div className="pc-arena-layout">
+        <CourseDisplay
+          frame={frame}
+          camera={camera}
+          change={setCamera}
+          status={
+            inGrid
+              ? "Starting grid"
+              : finished
+                ? "Finish line"
+                : "Lap " + lap + " of " + duelLaps
+          }
+        >
+          {inGrid && (
+            <div className="pc-countdown" role="status">
+              <span>Get ready</span>
+              <strong>{Math.max(1, Math.ceil(starts - clock))}</strong>
+            </div>
+          )}
+        </CourseDisplay>
+        <section className="pc-prompt-panel" aria-label="Prompt gate">
+          {revisedGate && !finished ? (
+            <LiveGate
+              gate={revisedGate}
+              choice={room.you.locked_choice}
+              pending={!!busy}
+              seconds={revisedGate.closes - clock}
+              room={room}
+              onChoose={(choice) => onChoose(revisedGate.index, choice)}
+            />
+          ) : (
+            <>
+              <div className="pc-panel-bar">
+                <span>
+                  {finished
+                    ? "Debrief"
+                    : inGrid
+                      ? "On the grid"
+                      : "Between gates"}
+                </span>
+                <span>
+                  {Math.min(room.you.receipts.length, room.gate_count)} /{" "}
+                  {room.gate_count}
+                </span>
+              </div>
+              <div className="pc-panel-content">
+                {latest && <CoachNote receipt={latest} />}
+                {!latest && (
+                  <>
+                    <h2>Get ready to choose.</h2>
+                    <p>
+                      Your car drives itself. Pick the strongest prompt at each
+                      gate to give it a boost.
+                    </p>
+                  </>
+                )}
+                {!finished && (
+                  <p className="pc-next-gate">
+                    {room.you.receipts.length >= room.gate_count
+                      ? "Final stretch"
+                      : "Next prompt in " +
+                        Math.max(0, Math.ceil(targetGate - elapsed)) +
+                        "s"}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+          {error && (
+            <p className="pc-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      </div>
+      {finished && (
+        <>
+          <RaceResult room={room} toGarage={toGarage} />
+          <section className="pc-review" aria-labelledby="pc-debrief">
+            <h2 id="pc-debrief">Review your choices</h2>
+            {room.you.receipts.map((receipt) => (
+              <details key={receipt.index}>
+                <summary>
+                  <span>
+                    {receipt.index + 1}. {receipt.skill}
+                  </span>
+                  <span>
+                    {receipt.points}/20 <ChevronDown size={16} />
+                  </span>
+                </summary>
+                <div>
+                  <p>
+                    <strong>Your prompt</strong>{" "}
+                    {receipt.selected ?? "Gate missed"}
+                  </p>
+                  <p>{receipt.feedback}</p>
+                  {receipt.points < 20 && (
+                    <p>
+                      <strong>Try this</strong> {receipt.best}{" "}
+                      {receipt.best_feedback}
+                    </p>
+                  )}
+                </div>
+              </details>
+            ))}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+export function TutorialArena({
+  questions,
+  car,
+  toGarage,
+}: {
+  questions: TutorialQuestion[];
+  car: CarId;
+  toGarage: () => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [points, setPoints] = useState(0);
+  const [camera, setCamera] = useState<CameraView>("chase");
+  const [done, setDone] = useState(false);
+  const motion = useRef({
+    progress: 0,
+    anchor: 0,
+    from: 0,
+    to: 0.23,
+    duration: 12500,
+    boost: false,
+  });
+  const question = questions[index];
+  const answer = chosen === null ? undefined : question.choices[chosen];
+  const best = question.choices.reduce((a, b) => (a.points > b.points ? a : b));
+  const frame: FrameSource = useRef(() => ({
+    cars: [],
+    focus: "",
+    view: "track",
+  }));
+  frame.current = (now) => {
+    const movement = motion.current;
+    if (!movement.anchor) movement.anchor = now;
+    const t = Math.max(0, (now - movement.anchor) / movement.duration);
+    const next = movement.boost ? Math.min(1, t) : 1 - Math.exp(-t);
+    movement.progress = movement.from + next * (movement.to - movement.from);
+    return {
+      focus: "tutorial",
+      view: done ? "track" : camera,
+      cars: [
+        {
+          id: "tutorial",
+          car,
+          lane: 0,
+          progress: movement.progress,
+          boosting: movement.boost && t < 1,
+        },
+      ],
+    };
+  };
+
+  function choose(choice: number) {
+    if (chosen !== null) return;
+    const award = question.choices[choice].points;
+    setChosen(choice);
+    setPoints((previous) => previous + award);
+    motion.current = {
+      ...motion.current,
+      anchor: 0,
+      from: motion.current.progress,
+      to: (index + 1) * 0.3,
+      duration: award ? 1900 : 3200,
+      boost: award > 0,
+    };
+  }
+
+  function next() {
+    if (index === questions.length - 1) {
+      setDone(true);
+      motion.current = {
+        ...motion.current,
+        anchor: 0,
+        from: motion.current.progress,
+        to: 1.018,
+        duration: 2800,
+        boost: true,
+      };
+      return;
+    }
+    motion.current = {
+      ...motion.current,
+      anchor: 0,
+      from: motion.current.progress,
+      to: (index + 1) * 0.3 + 0.23,
+      duration: 12500,
+      boost: false,
+    };
+    setChosen(null);
+    setIndex((previous) => previous + 1);
+  }
+
+  return (
+    <>
+      <header className="pc-arena-head">
+        <div>
+          <button className="pc-text-button" type="button" onClick={toGarage}>
+            <ArrowLeft size={15} /> Garage
+          </button>
+          <h1>Practice lap</h1>
+        </div>
+        <span className="pc-live">
+          {points} / {questions.length * 20} points
+        </span>
+      </header>
+      <div className="pc-arena-layout">
+        <CourseDisplay
+          frame={frame}
+          camera={camera}
+          change={setCamera}
+          status="Solo tutorial"
+        />
+        <section className="pc-prompt-panel" aria-label="Tutorial prompt">
+          <div className="pc-panel-bar">
+            <span>
+              {done
+                ? "Lap complete"
+                : "Prompt " + (index + 1) + " of " + questions.length}
+            </span>
+            <span>At your pace</span>
+          </div>
+          <div className="pc-panel-content">
+            {done ? (
+              <>
+                <Trophy size={25} />
+                <h2>You finished the practice lap.</h2>
+                <p>
+                  Give the AI a clear target, one useful example, or the
+                  evidence it needs to fix a problem.
+                </p>
+                <button className="pc-primary" type="button" onClick={toGarage}>
+                  Back to garage <ArrowRight size={16} />
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>{question.skill}</h2>
+                {!answer ? (
+                  <>
+                    <PromptOptions
+                      task={question.task}
+                      choices={question.choices.map((item) => item.text)}
+                      choice={chosen}
+                      onChoose={choose}
+                    />
+                    <p className="pc-panel-hint">
+                      <Keyboard size={15} /> Choose a prompt or press 1, 2, or
+                      3.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <span className="pc-boost">
+                      <Zap size={16} /> {answer.points ? "+" : ""}
+                      {answer.points} points
+                    </span>
+                    <p>{answer.feedback}</p>
+                    {answer.points < 20 && (
+                      <p className="pc-best">
+                        <strong>A stronger prompt</strong>
+                        {best.text}
+                      </p>
+                    )}
+                    <button className="pc-primary" type="button" onClick={next}>
+                      {index === questions.length - 1
+                        ? "Finish practice lap"
+                        : "Next prompt"}{" "}
+                      <ArrowRight size={16} />
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

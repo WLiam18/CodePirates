@@ -5,7 +5,7 @@ import "./games.css";
 export const metadata: Metadata = {
   title: "Prompt Circuit — ProofLoop Game Modes",
   description:
-    "A live multiplayer coding race. Write the best prompt, clear the checkpoints, and take the lead.",
+    "Learn to write better AI prompts on a 3D racecourse. Take a solo practice lap or challenge a friend to a live duel.",
 };
 
 export default function GamesPage() {
