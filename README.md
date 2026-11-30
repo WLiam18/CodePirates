@@ -62,6 +62,8 @@ Open **Game modes** at `/games` to pick one of three cars and take an untimed so
 
 The 3D cars drive two laps around Solstice Circuit. At each of five gates, choose the best of three prompts alongside the moving track. Each gate awards 0, 10, or 20 points and converts those points into an on-track boost. The server synchronizes the gate clock, car selections, locked-in status, and scores. The highest total wins, with equal scores sharing the win. The curated prompt bank and debrief make the game playable without a model call. The full assessments still use the configured AI provider.
 
+The host picks Easy, Medium, or Hard. Each race draws one question per skill from that level's 15-question bank and prioritizes questions neither driver has seen recently. Once a skill's bank has been seen, its oldest question returns. **Recent races** in the garage opens scores and feedback from this browser, including finished races whose room links have expired.
+
 The original glTF assets and garage renders can be regenerated with `blender -b -t 4 -P scripts/circuit_assets.py`.
 
 ### Scoring and token accounting

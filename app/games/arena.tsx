@@ -17,6 +17,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   assetRoot,
   carInfo,
+  difficulties,
   duelLaps,
   progressFor,
   type CameraView,
@@ -308,6 +309,33 @@ function RaceResult({
   );
 }
 
+export function ReviewChoices({ receipts }: { receipts: Receipt[] }) {
+  return receipts.map((receipt) => (
+    <details key={receipt.index}>
+      <summary>
+        <span>
+          {receipt.index + 1}. {receipt.skill}
+        </span>
+        <span>
+          {receipt.points}/20 <ChevronDown size={16} />
+        </span>
+      </summary>
+      <div>
+        <p>{receipt.task}</p>
+        <p>
+          <strong>Your prompt</strong> {receipt.selected ?? "Gate missed"}
+        </p>
+        <p>{receipt.feedback}</p>
+        {receipt.points < 20 && (
+          <p>
+            <strong>Try this</strong> {receipt.best} {receipt.best_feedback}
+          </p>
+        )}
+      </div>
+    </details>
+  ));
+}
+
 export function RaceArena({
   room,
   serverTime,
@@ -390,10 +418,15 @@ export function RaceArena({
           </button>
           <h1>Solstice Circuit</h1>
         </div>
-        <span className="pc-live">
-          <Radio size={16} />{" "}
-          {finished ? "Race complete" : connected ? "Live" : "Reconnecting…"}
-        </span>
+        <div className="pc-race-status">
+          <span className="pc-level-tag">
+            {difficulties[room.difficulty ?? "easy"].label}
+          </span>
+          <span className="pc-live">
+            <Radio size={16} />{" "}
+            {finished ? "Race complete" : connected ? "Live" : "Reconnecting…"}
+          </span>
+        </div>
       </header>
       <DriverStrip
         residents={room.players}
@@ -481,31 +514,7 @@ export function RaceArena({
           <RaceResult room={room} toGarage={toGarage} />
           <section className="pc-review" aria-labelledby="pc-debrief">
             <h2 id="pc-debrief">Review your choices</h2>
-            {room.you.receipts.map((receipt) => (
-              <details key={receipt.index}>
-                <summary>
-                  <span>
-                    {receipt.index + 1}. {receipt.skill}
-                  </span>
-                  <span>
-                    {receipt.points}/20 <ChevronDown size={16} />
-                  </span>
-                </summary>
-                <div>
-                  <p>
-                    <strong>Your prompt</strong>{" "}
-                    {receipt.selected ?? "Gate missed"}
-                  </p>
-                  <p>{receipt.feedback}</p>
-                  {receipt.points < 20 && (
-                    <p>
-                      <strong>Try this</strong> {receipt.best}{" "}
-                      {receipt.best_feedback}
-                    </p>
-                  )}
-                </div>
-              </details>
-            ))}
+            <ReviewChoices receipts={room.you.receipts} />
           </section>
         </>
       )}

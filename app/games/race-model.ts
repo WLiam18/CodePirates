@@ -7,6 +7,21 @@ export const cars = [
 ] as const;
 
 export type CarId = (typeof cars)[number]["id"];
+export const difficulties = {
+  easy: {
+    label: "Easy",
+    description: "Practice the fundamentals with clear choices.",
+  },
+  medium: {
+    label: "Medium",
+    description: "Spot the missing detail in plausible prompts.",
+  },
+  hard: {
+    label: "Hard",
+    description: "Compare close calls in context, scope, and verification.",
+  },
+} as const;
+export type Difficulty = keyof typeof difficulties;
 export type CameraView = "chase" | "track";
 export type Seat = { code: string; token: string };
 export type Driver = {
@@ -30,6 +45,7 @@ export type PromptGate = {
 export type Receipt = {
   index: number;
   skill: string;
+  task: string;
   points: number;
   best: string;
   selected: string | null;
@@ -50,6 +66,7 @@ export type RaceRoom = {
   now: number;
   starts: number | null;
   host: string;
+  difficulty: Difficulty;
   players: Driver[];
   timing: RaceTiming;
   gate_count: number;
@@ -57,6 +74,17 @@ export type RaceRoom = {
   gate: PromptGate | null;
   winners: string[];
   you: { id: string; locked_choice: number | null; receipts: Receipt[] };
+};
+
+export type RaceHistoryEntry = {
+  id: string;
+  code: string;
+  difficulty: Difficulty;
+  finished: number;
+  opponent: string;
+  score: number;
+  opponent_score: number;
+  receipts: Receipt[];
 };
 
 export type TutorialQuestion = {

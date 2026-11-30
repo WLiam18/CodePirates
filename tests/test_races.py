@@ -8,8 +8,12 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from api import races, store
-from api.circuit_questions import QUESTIONS
+from api.circuit_bank import BANK
 from api.main import app
+
+
+def questions_for(level):
+    return {q["task"]: q for group in BANK[level] for q in group}
 
 
 class RaceTests(unittest.TestCase):
@@ -29,7 +33,7 @@ class RaceTests(unittest.TestCase):
             patch.object(races, "time", SimpleNamespace(time=lambda: clock.now, monotonic=races.time.monotonic)),
             TestClient(app) as client,
         ):
-            created = client.post("/v1/races", json={"name": "Nightshift", "car": "formula"})
+            created = client.post("/v1/races", json={"name": "Nightshift", "car": "formula", "difficulty": "hard"})
             self.assertEqual(created.status_code, 201)
             host = created.json()
             url = "/v1/races/" + host["room"]["code"]
@@ -38,6 +42,7 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(client.post(url + "/start", headers=host_token).status_code, 409)
 
             guest = client.post(url + "/join", json={"name": "Overclock", "car": "wedge"}).json()
+            self.assertEqual(guest["room"]["difficulty"], "hard")
             guest_token = {"X-Race-Token": guest["token"]}
             self.assertEqual(client.post(url + "/join", json={"name": "Third", "car": "formula"}).status_code, 409)
             self.assertEqual(client.post(url + "/start", headers=guest_token).status_code, 403)
@@ -55,13 +60,17 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(client.post(url + "/car", headers=guest_token, json={"car": "wedge"}).status_code, 409)
             self.assertEqual(client.post(url + "/answer", headers=host_token, json={"gate": 0, "choice": 0}).status_code, 409)
 
-            for index, authored in enumerate(QUESTIONS):
+            bank = questions_for("hard")
+            skills = set()
+            for index in range(races.GATES):
                 clock.now = started["starts"] + races.gate_opens(index) + .1
                 host_view = client.get(url, headers=host_token).json()
                 guest_view = client.get(url, headers=guest_token).json()
                 self.assertEqual(host_view["gate"], guest_view["gate"])
                 self.assertEqual(host_view["gate"]["index"], index)
                 self.assertEqual(set(host_view["gate"]), {"index", "skill", "task", "closes", "choices"})
+                authored = bank[host_view["gate"]["task"]]
+                skills.add(host_view["gate"]["skill"])
                 best = host_view["gate"]["choices"].index(authored["choices"][0]["text"])
                 middle = host_view["gate"]["choices"].index(authored["choices"][1]["text"])
 
@@ -86,6 +95,7 @@ class RaceTests(unittest.TestCase):
                 self.assertIn("feedback", closed["you"]["receipts"][-1])
                 self.assertNotIn("receipts", closed["players"][0])
 
+            self.assertEqual(skills, set(races.SKILLS))
             clock.now = started["starts"] + races.TIMING["duration"]
             with client.stream("GET", url + "/events", headers=host_token) as stream:
                 self.assertIn("text/event-stream", stream.headers["content-type"])
@@ -96,3 +106,57 @@ class RaceTests(unittest.TestCase):
 
             clock.now += races.ROOM_SECONDS
             self.assertEqual(client.get(url, headers=host_token).status_code, 410)
+
+    def test_rematch_rotates_against_both_players_and_keeps_private_history(self):
+        clock = SimpleNamespace(now=100.0)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.multiple(store, SQLITE_PATH=Path(folder) / "race.sqlite", DATABASE_URL=""),
+            patch.object(races, "time", SimpleNamespace(time=lambda: clock.now, monotonic=races.time.monotonic)),
+            TestClient(app) as client,
+        ):
+            def open_race(host_history, guest_history, difficulty="medium"):
+                host = client.post("/v1/races", json={"name": "Nightshift", "car": "formula",
+                                                    "difficulty": difficulty, "previous": host_history}).json()
+                code = host["room"]["code"]
+                guest = client.post(f"/v1/races/{code}/join", json={"name": "Overclock", "car": "wedge",
+                                                                   "previous": guest_history}).json()
+                seats = [{"code": code, "token": driver["token"]} for driver in (host, guest)]
+                headers = {"X-Race-Token": host["token"]}
+                self.assertEqual(guest["room"]["difficulty"], difficulty)
+                started = client.post(f"/v1/races/{code}/start", headers=headers).json()
+                self.assertEqual(started["state"], "countdown")
+                return seats, started, headers
+
+            first_seats, first, host_headers = open_race([], [])
+            self.assertEqual(client.post("/v1/races/history", json={"previous": first_seats}).json(), [])
+            clock.now = first["starts"] + races.gate_opens(0) + .5
+            sid = first_seats[0]["code"]
+            first_view = client.get(f"/v1/races/{sid}", headers=host_headers).json()
+            first_gate = first_view["gate"]
+            best = questions_for("medium")[first_gate["task"]]["choices"][0]["text"]
+            chosen = first_gate["choices"].index(best)
+            self.assertEqual(client.post(f"/v1/races/{sid}/answer", headers=host_headers,
+                                         json={"gate": 0, "choice": chosen}).status_code, 200)
+            clock.now = first["starts"] + races.TIMING["duration"] + 1
+
+            # Only the guest supplies an older seat. The host's new questions still avoid it.
+            second_seats, _, _ = open_race([], [first_seats[1]])
+            with store.db() as conn:
+                first_room, second_room = (
+                    json.loads(conn.execute(store.sql("SELECT data FROM race_rooms WHERE code = ?"),
+                                            (seat["code"],)).fetchone()[0])
+                    for seat in (first_seats[0], second_seats[0])
+                )
+            self.assertTrue({q["id"] for q in first_room["questions"]}.isdisjoint(
+                            q["id"] for q in second_room["questions"]))
+
+            clock.now += races.ROOM_SECONDS
+            history = client.post("/v1/races/history", json={"previous": [first_seats[0]]}).json()
+            self.assertEqual(len(history), 1)
+            self.assertEqual((history[0]["difficulty"], history[0]["score"], history[0]["opponent_score"]), ("medium", 20, 0))
+            self.assertEqual(history[0]["receipts"][0]["task"], first_gate["task"])
+            self.assertEqual(history[0]["receipts"][0]["selected"], best)
+            self.assertEqual(client.post("/v1/races/history", json={
+                "previous": [{"code": sid, "token": "x" * 43}]
+            }).json(), [])

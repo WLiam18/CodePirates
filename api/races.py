@@ -11,19 +11,31 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import accounts, store
+from .circuit_bank import BANK, SKILLS
 from .circuit_questions import QUESTIONS, TUTORIAL
 
 router = APIRouter(prefix="/v1/races")
 RaceToken = Annotated[str | None, Header(alias="X-Race-Token")]
 Car = Literal["formula", "wedge", "rally"]
+Difficulty = Literal["easy", "medium", "hard"]
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_SECONDS = 7200
 RULESET = 2
+GATES = len(SKILLS)
 TIMING = {"first": 5, "interval": 20, "window": 17, "duration": 119}
-LAST_CLOSE = TIMING["first"] + (len(QUESTIONS) - 1) * TIMING["interval"] + TIMING["window"]
+LAST_CLOSE = TIMING["first"] + (GATES - 1) * TIMING["interval"] + TIMING["window"]
 
 
-class RacerName(BaseModel):
+class SavedSeat(BaseModel):
+    code: str = Field(pattern=r"^[2-9A-HJ-NP-Z]{6}$")
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class RaceHistory(BaseModel):
+    previous: list[SavedSeat] = Field(default_factory=list, max_length=16)
+
+
+class RacerName(RaceHistory):
     name: str = Field(max_length=24)
     car: Car
 
@@ -36,26 +48,34 @@ class RacerName(BaseModel):
         return name
 
 
+class HostSetup(RacerName):
+    difficulty: Difficulty = "easy"
+
+
 class CarChoice(BaseModel):
     car: Car
 
 
 class Answer(BaseModel):
-    gate: int = Field(ge=0, lt=len(QUESTIONS))
+    gate: int = Field(ge=0, lt=GATES)
     choice: int = Field(ge=0, le=2)
 
 
 def seat(payload):
     token = secrets.token_urlsafe(32)
     return {"id": uuid.uuid4().hex, "name": payload.name, "car": payload.car,
-            "token": accounts.digest(token), "answers": {}}, token
+            "token": accounts.digest(token), "answers": {}, "seen": recently_seen(payload.previous)}, token
+
+
+def find_participant(room, token):
+    identity = accounts.digest(token)
+    return next((p for p in room["players"] if secrets.compare_digest(p["token"], identity)), None)
 
 
 def participant(room, token):
     if not token or len(token) > 100:
         raise HTTPException(401, "Join this room to continue.")
-    identity = accounts.digest(token)
-    player = next((p for p in room["players"] if secrets.compare_digest(p["token"], identity)), None)
+    player = find_participant(room, token)
     if not player:
         raise HTTPException(403, "This race seat is no longer available.")
     return player
@@ -98,12 +118,68 @@ def gate_closes(index):
 
 
 def active_gate(elapsed):
-    return next((index for index in range(len(QUESTIONS))
+    return next((index for index in range(GATES)
                  if gate_opens(index) <= elapsed < gate_closes(index)), None)
 
 
+def room_questions(room):
+    # Rooms opened before difficulties were introduced keep their original scoring.
+    return room.get("questions", QUESTIONS)
+
+
+def verified_history(references):
+    if not references:
+        return
+    keys = list(dict.fromkeys(ref.code for ref in references))
+    placeholders = ", ".join("?" for _ in keys)
+    with store.db() as conn:
+        rooms = dict(conn.execute(store.sql(
+            f"SELECT code, data FROM race_rooms WHERE code IN ({placeholders})"
+        ), keys).fetchall())
+    reported = set()
+    for reference in references:
+        data = rooms.get(reference.code)
+        if not data:
+            continue
+        room = json.loads(data)
+        if room.get("ruleset") != RULESET or room["starts"] is None:
+            continue
+        viewer = find_participant(room, reference.token)
+        if viewer and viewer["id"] not in reported:
+            reported.add(viewer["id"])
+            yield room, viewer
+
+
+def recently_seen(references):
+    now = time.time()
+    seen = {}
+    for room, _ in verified_history(references):
+        for index, question in enumerate(room_questions(room)):
+            opened = room["starts"] + gate_opens(index)
+            if opened <= now and (key := question.get("id")):
+                seen[key] = max(seen.get(key, 0), opened)
+    return seen
+
+
+def assign_questions(room):
+    randomizer = secrets.SystemRandom()
+    seen = {}
+    for player in room["players"]:
+        for key, opened in player.pop("seen", {}).items():
+            seen[key] = max(seen.get(key, 0), opened)
+    selected = []
+    for skill, variants in zip(SKILLS, BANK[room["difficulty"]]):
+        # Random among unseen choices. Once a skill is exhausted, bring back its oldest question.
+        shuffled = randomizer.sample(variants, len(variants))
+        choice = min(shuffled, key=lambda question: seen.get(question["id"], 0))
+        selected.append({**choice, "skill": skill})
+    randomizer.shuffle(selected)
+    room["questions"] = selected
+    room["orders"] = [randomizer.sample(range(3), 3) for _ in selected]
+
+
 def options(room, gate):
-    return [QUESTIONS[gate]["choices"][index] for index in room["orders"][gate]]
+    return [room_questions(room)[gate]["choices"][index] for index in room["orders"][gate]]
 
 
 def award(room, player, gate):
@@ -112,12 +188,13 @@ def award(room, player, gate):
 
 
 def receipt(room, player, gate):
-    question = QUESTIONS[gate]
+    question = room_questions(room)[gate]
     choices = options(room, gate)
     best = max(choices, key=lambda choice: choice["points"])
     chosen = player["answers"].get(str(gate))
     choice = choices[chosen] if chosen is not None else None
-    return {"index": gate, "skill": question["skill"], "points": choice["points"] if choice else 0,
+    return {"index": gate, "skill": question["skill"], "task": question["task"],
+            "points": choice["points"] if choice else 0,
             "best": best["text"], "selected": choice["text"] if choice else None,
             "feedback": choice["feedback"] if choice else "This gate closed before you chose a prompt.",
             "best_feedback": best["feedback"]}
@@ -129,10 +206,10 @@ def view(room, revision, player, now=None):
     state = ("lobby" if elapsed is None else "countdown" if elapsed < 0 else
              "results" if elapsed >= TIMING["duration"] else "racing")
     gate_index = active_gate(elapsed) if elapsed is not None else None
-    closed = [i for i in range(len(QUESTIONS)) if elapsed is not None and elapsed >= gate_closes(i)]
+    closed = [i for i in range(GATES) if elapsed is not None and elapsed >= gate_closes(i)]
     gate = None
     if gate_index is not None:
-        question = QUESTIONS[gate_index]
+        question = room_questions(room)[gate_index]
         gate = {"index": gate_index, "skill": question["skill"], "task": question["task"],
                 "closes": room["starts"] + gate_closes(gate_index),
                 "choices": [choice["text"] for choice in options(room, gate_index)]}
@@ -148,7 +225,8 @@ def view(room, revision, player, now=None):
         winners = [driver["id"] for driver in players if driver["score"] == best]
     return {"code": room["code"], "sequence": revision, "state": state, "now": now,
             "starts": room["starts"], "host": room["host"], "players": players, "timing": TIMING,
-            "gate_count": len(QUESTIONS), "last_close": LAST_CLOSE, "gate": gate, "winners": winners,
+            "difficulty": room.get("difficulty", "easy"),
+            "gate_count": GATES, "last_close": LAST_CLOSE, "gate": gate, "winners": winners,
             "you": {"id": player["id"],
                     "locked_choice": player["answers"].get(str(gate_index)) if gate_index is not None else None,
                     "receipts": [receipt(room, player, index) for index in closed]}}
@@ -159,15 +237,33 @@ def tutorial():
     return TUTORIAL
 
 
+@router.post("/history")
+def history(payload: RaceHistory, request: Request):
+    accounts.limit(request, "race-history", 40, 300)
+    now = time.time()
+    results = []
+    for room, player in verified_history(payload.previous):
+        finished = room["starts"] + TIMING["duration"]
+        if finished > now:
+            continue
+        opponent = next(p for p in room["players"] if p["id"] != player["id"])
+        receipts = [receipt(room, player, index) for index in range(GATES)]
+        results.append({"id": player["id"], "code": room["code"],
+                        "difficulty": room.get("difficulty", "easy"), "finished": finished,
+                        "opponent": opponent["name"], "score": sum(row["points"] for row in receipts),
+                        "opponent_score": sum(award(room, opponent, index) for index in range(GATES)),
+                        "receipts": receipts})
+    return sorted(results, key=lambda result: result["finished"], reverse=True)
+
+
 @router.post("", status_code=201)
-def create(payload: RacerName, request: Request):
+def create(payload: HostSetup, request: Request):
     accounts.limit(request, "race-create", 8, 600)
     player, token = seat(payload)
-    randomizer = secrets.SystemRandom()
     for _ in range(8):
         code = "".join(secrets.choice(ALPHABET) for _ in range(6))
         room = {"code": code, "ruleset": RULESET, "created": time.time(), "starts": None, "host": player["id"],
-                "orders": [randomizer.sample(range(len(q["choices"])), len(q["choices"])) for q in QUESTIONS],
+                "difficulty": payload.difficulty, "questions": [],
                 "players": [player]}
         with store.db() as conn:
             written = conn.execute(store.sql("INSERT INTO race_rooms (code, data) VALUES (?, ?) ON CONFLICT (code) DO NOTHING"),
@@ -180,7 +276,7 @@ def create(payload: RacerName, request: Request):
 @router.post("/{code}/join")
 def join(code: str, payload: RacerName, request: Request):
     accounts.limit(request, "race-join", 24, 300)
-    credentials = {}
+    joining, token = seat(payload)
     def edit(room):
         if room["starts"] is not None:
             raise HTTPException(409, "This race has already started.")
@@ -189,12 +285,10 @@ def join(code: str, payload: RacerName, request: Request):
             raise HTTPException(409, "Both seats in this room are taken.")
         if any(p["name"].casefold() == payload.name.casefold() for p in players):
             raise HTTPException(409, "Choose a different driver name.")
-        player, token = seat(payload)
-        credentials["token"] = token
-        players.append(player)
-        return player, True
+        players.append(joining)
+        return joining, True
     room, revision, player = mutate(code, edit)
-    return {"token": credentials["token"], "room": view(room, revision, player)}
+    return {"token": token, "room": view(room, revision, player)}
 
 
 @router.get("/{code}")
@@ -254,6 +348,8 @@ def start(code: str, token: RaceToken = None):
             return player, False
         if len(room["players"]) != 2:
             raise HTTPException(409, "Both drivers must be on the grid.")
+        if "difficulty" in room:
+            assign_questions(room)
         room["starts"] = time.time() + 4
         return player, True
     room, revision, player = mutate(code, edit)

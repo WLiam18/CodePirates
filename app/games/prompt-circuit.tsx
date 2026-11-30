@@ -7,9 +7,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
   Copy,
   Flag,
   GraduationCap,
+  History,
   Radio,
   Users,
   Waypoints,
@@ -17,20 +19,112 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Logo } from "../../components/identity";
 import { requestWhenReady } from "../../components/types";
-import { CourseScene, RaceArena, TutorialArena } from "./arena";
+import { CourseScene, RaceArena, ReviewChoices, TutorialArena } from "./arena";
 import {
   assetRoot,
   carInfo,
   cars,
+  difficulties,
   duelLaps,
   type CarId,
+  type Difficulty,
   type FrameSource,
+  type RaceHistoryEntry,
   type TutorialQuestion,
 } from "./race-model";
-import { useRaceRoom } from "./use-race-room";
+import { loadRaceHistory, useRaceRoom } from "./use-race-room";
 
 type RaceController = ReturnType<typeof useRaceRoom>;
 type EntryMode = "host" | "join";
+const levels = Object.keys(difficulties) as Difficulty[];
+const raceDate = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function RecentRaces() {
+  const [races, setRaces] = useState<RaceHistoryEntry[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function refresh() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      setRaces(await loadRaceHistory());
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details
+      className="pc-history"
+      onToggle={(event) => {
+        if (event.target === event.currentTarget && event.currentTarget.open)
+          void refresh();
+      }}
+    >
+      <summary>
+        <span>
+          <History size={18} /> Recent races
+        </span>
+        <ChevronDown size={18} />
+      </summary>
+      <div className="pc-history-content">
+        <p>Results and prompt feedback for races played in this browser.</p>
+        {busy && <p role="status">Loading race history…</p>}
+        {error && (
+          <p role="alert">
+            {error}{" "}
+            <button
+              type="button"
+              className="pc-text-button"
+              onClick={() => void refresh()}
+            >
+              Retry
+            </button>
+          </p>
+        )}
+        {!busy && !error && races?.length === 0 && (
+          <p>Finished races will appear here.</p>
+        )}
+        {races?.map((result) => (
+          <details key={result.id} className="pc-history-race">
+            <summary>
+              <span>
+                <strong>vs. {result.opponent}</strong>
+                <small>{raceDate.format(result.finished * 1000)}</small>
+              </span>
+              <span className="pc-level-tag">
+                {difficulties[result.difficulty].label}
+              </span>
+              <span className="pc-history-score">
+                <strong>
+                  {result.score}–{result.opponent_score}
+                </strong>
+                <small>
+                  {result.score > result.opponent_score
+                    ? "Win"
+                    : result.score < result.opponent_score
+                      ? "Loss"
+                      : "Tie"}
+                </small>
+              </span>
+              <ChevronDown size={16} />
+            </summary>
+            <div className="pc-review">
+              <ReviewChoices receipts={result.receipts} />
+            </div>
+          </details>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 function CarPicker({
   car,
@@ -80,6 +174,8 @@ function Entry({
   race,
   car,
   onSelect,
+  difficulty,
+  setDifficulty,
   startTutorial,
   tutorialPending,
   tutorialError,
@@ -87,6 +183,8 @@ function Entry({
   race: RaceController;
   car: CarId;
   onSelect: (car: CarId) => void;
+  difficulty: Difficulty;
+  setDifficulty: (difficulty: Difficulty) => void;
   startTutorial: () => void;
   tutorialPending: boolean;
   tutorialError: string;
@@ -106,7 +204,12 @@ function Entry({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void race.enter(name.trim(), car, mode === "join" ? code : undefined);
+    void race.enter(
+      name.trim(),
+      car,
+      difficulty,
+      mode === "join" ? code : undefined,
+    );
   }
 
   return (
@@ -231,6 +334,32 @@ function Entry({
                 />
               </>
             )}
+            {mode === "host" && (
+              <fieldset
+                className="pc-difficulty"
+                aria-describedby="pc-difficulty-guide"
+                disabled={!!race.busy}
+              >
+                <legend>Difficulty</legend>
+                <div>
+                  {levels.map((level) => (
+                    <label key={level}>
+                      <input
+                        type="radio"
+                        name="difficulty"
+                        value={level}
+                        checked={level === difficulty}
+                        onChange={() => setDifficulty(level)}
+                      />
+                      <span>{difficulties[level].label}</span>
+                    </label>
+                  ))}
+                </div>
+                <p id="pc-difficulty-guide">
+                  {difficulties[difficulty].description}
+                </p>
+              </fieldset>
+            )}
             {race.error && (
               <p className="pc-error" role="alert">
                 {race.error}
@@ -260,6 +389,7 @@ function Entry({
         <Waypoints size={16} /> Five prompt gates <span />
         <Flag size={16} /> Best total wins
       </p>
+      <RecentRaces />
     </>
   );
 }
@@ -309,9 +439,14 @@ function Lobby({ race }: { race: RaceController }) {
           </button>
           <h1>Starting grid</h1>
         </div>
-        <span className="pc-live">
-          <Radio size={16} /> {race.connected ? "Live lobby" : "Connecting…"}
-        </span>
+        <div className="pc-race-status">
+          <span className="pc-level-tag">
+            {difficulties[room.difficulty ?? "easy"].label}
+          </span>
+          <span className="pc-live">
+            <Radio size={16} /> {race.connected ? "Live lobby" : "Connecting…"}
+          </span>
+        </div>
       </header>
       <div className="pc-lobby">
         <section
@@ -412,6 +547,7 @@ function Lobby({ race }: { race: RaceController }) {
 export function PromptCircuit() {
   const race = useRaceRoom();
   const [selected, setSelected] = useState<CarId>("formula");
+  const [difficulty, setDifficulty] = useState<Difficulty>("easy");
   const [tutorial, setTutorial] = useState<TutorialQuestion[]>();
   const [tutorialPending, setTutorialPending] = useState(false);
   const [tutorialError, setTutorialError] = useState("");
@@ -485,6 +621,8 @@ export function PromptCircuit() {
             race={race}
             car={selected}
             onSelect={setSelected}
+            difficulty={difficulty}
+            setDifficulty={setDifficulty}
             startTutorial={() => void startTutorial()}
             tutorialPending={tutorialPending}
             tutorialError={tutorialError}

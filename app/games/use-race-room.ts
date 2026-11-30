@@ -2,23 +2,52 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestWhenReady } from "../../components/types";
-import type { CarId, RaceRoom, Seat } from "./race-model";
+import type {
+  CarId,
+  Difficulty,
+  RaceHistoryEntry,
+  RaceRoom,
+  Seat,
+} from "./race-model";
 
 const savedRooms = "proofloop-circuit-seats";
+const archiveKey = "proofloop-circuit-history";
+const maxHistory = 16;
 const roomCode = /^[2-9A-HJ-NP-Z]{6}$/;
 
-function savedSeats(): Seat[] {
+function readSeats(key: string, persistent = false): Seat[] {
   try {
-    const items: unknown = JSON.parse(
-      sessionStorage.getItem(savedRooms) ?? "[]",
-    );
+    const storage = persistent ? localStorage : sessionStorage;
+    const items: unknown = JSON.parse(storage.getItem(key) ?? "[]");
     if (!Array.isArray(items)) return [];
     return items.filter(
-      (item) => roomCode.test(item?.code) && typeof item?.token === "string",
+      (item) =>
+        roomCode.test(item?.code) && /^[A-Za-z0-9_-]{43}$/.test(item?.token),
     );
   } catch {
     return [];
   }
+}
+
+function savedSeats() {
+  return readSeats(savedRooms);
+}
+
+function previousSeats(first: Seat[] = []) {
+  const combined = [...first, ...savedSeats(), ...readSeats(archiveKey, true)];
+  return [
+    ...new Map(combined.map((seat) => [seat.token, seat])).values(),
+  ].slice(0, maxHistory);
+}
+
+export function loadRaceHistory() {
+  const previous = previousSeats();
+  return previous.length
+    ? requestWhenReady<RaceHistoryEntry[]>("/races/history", {
+        method: "POST",
+        data: { previous },
+      })
+    : Promise.resolve([]);
 }
 
 function storeSeats(seats: Seat[]) {
@@ -164,6 +193,14 @@ export function useRaceRoom() {
       (entry) => entry.code !== credentials.code,
     );
     storeSeats([credentials, ...previouslySaved]);
+    try {
+      localStorage.setItem(
+        archiveKey,
+        JSON.stringify(previousSeats([credentials])),
+      );
+    } catch {
+      // Resuming the current room still works with its tab's seat.
+    }
     if (new URLSearchParams(location.search).get("room") !== credentials.code) {
       history.pushState(null, "", "/games?room=" + credentials.code);
     }
@@ -173,7 +210,12 @@ export function useRaceRoom() {
     if (next) receive(next);
   }
 
-  async function enter(name: string, car: CarId, joinCode?: string) {
+  async function enter(
+    name: string,
+    car: CarId,
+    difficulty: Difficulty,
+    joinCode?: string,
+  ) {
     if (actionLock.current) return;
     const existing = savedSeats().find((entry) => entry.code === joinCode);
     if (existing) {
@@ -189,7 +231,12 @@ export function useRaceRoom() {
         path,
         {
           method: "POST",
-          data: { name, car },
+          data: {
+            name,
+            car,
+            previous: previousSeats(),
+            ...(joinCode ? {} : { difficulty }),
+          },
         },
       );
       openSeat({ code: reply.room.code, token: reply.token }, reply.room);

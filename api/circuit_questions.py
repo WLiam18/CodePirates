@@ -19,6 +19,7 @@ QUESTIONS = (
         ),
     },
     {
+        "id": "e-ceil",
         "skill": "Show a useful example",
         "task": "An app should show a delivery time in minutes, rounded up.",
         "choices": (
@@ -43,6 +44,7 @@ QUESTIONS = (
         ),
     },
     {
+        "id": "e-search",
         "skill": "Keep the change small",
         "task": "Search works. You only need it to ignore capitalization.",
         "choices": (
@@ -55,6 +57,7 @@ QUESTIONS = (
         ),
     },
     {
+        "id": "e-max",
         "skill": "Ask for a check",
         "task": "The AI wrote a function that finds the biggest number in a list.",
         "choices": (
