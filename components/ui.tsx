@@ -160,21 +160,26 @@ export function Home({
   navigate,
   loading,
   failed,
+  legacy = false,
 }: {
   challenges: Challenge[];
   open: (c: Challenge) => void;
   navigate: (page: string) => void;
   loading: boolean;
   failed: boolean;
+  legacy?: boolean;
 }) {
   const lead = challenges[0];
   return (
     <article className="challenge-register">
       <header className="page-heading headings-row">
         <div>
-          <h1>Assessment workbench</h1>
+          <h1>
+            {legacy ? "Assessment workbench" : "Practice a coding assessment"}
+          </h1>
           <p>
-            Launch a coding assessment and review how each solution was built.
+            Work through a timed challenge with AI, tests, and a debugging
+            round.
           </p>
         </div>
         <button

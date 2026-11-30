@@ -1,0 +1,143 @@
+import io
+import os
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from openpyxl import Workbook, load_workbook
+
+from api import store
+from api.main import app
+
+
+def xlsx(rows):
+    book = Workbook()
+    book.active.append(["Name", "Email", "Branch", "Student ID"])
+    for row in rows:
+        book.active.append(row)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return ("roster.xlsx", buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def iso(seconds):
+    return datetime.fromtimestamp(seconds, UTC).isoformat()
+
+
+class PlacementTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        settings = patch.multiple(store, SQLITE_PATH=Path(self.temp.name) / "placement.sqlite", DATABASE_URL="")
+        settings.start()
+        self.addCleanup(settings.stop)
+        environment = patch.dict(os.environ, {"PROOFLOOP_PROXY_TOKEN": "", "ADMIN_ACCESS_KEY": "legacy-test-key"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.owner = self.client()
+        self.password = "integration-password-12"
+        response = self.signup(self.owner, "owner@example.test")
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        self.workspace_id = response.json()["workspace_id"]
+
+    def client(self):
+        client = TestClient(app)
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client
+
+    def signup(self, client, email, **fields):
+        return client.post("/v1/account/signup", json={"email": email, "name": "ProofLoop Test", "password": self.password,
+                                                       "workspace": "Hiring Lab", **fields})
+
+    def make_drive(self):
+        now = int(time.time())
+        rows = [(f"Candidate {i}", f"candidate{i}@example.test", "Engineering", f"S-{i}") for i in range(6)]
+        pool = [("challenge_ids", "invoice-total"), ("challenge_ids", "usage-rollup")]
+        fields = {key: [value for field, value in pool if field == key] for key, _ in pool}
+        result = self.owner.post("/v1/drives", data={"name": "Engineering intake", "opens": iso(now + 180),
+                                 "closes": iso(now + 7200), **fields}, files={"file": xlsx(rows)})
+        self.assertEqual(result.status_code, 201, result.text)
+        return result.json()["id"]
+
+    def test_scheduled_check_in_atomic_resume_and_export(self):
+        drive_id = self.make_drive()
+        detail = self.owner.get("/v1/drives/" + drive_id).json()
+        self.assertEqual(detail["status"], "scheduled")
+        roster = detail["roster"]
+        self.assertEqual(len({row["code"] for row in roster}), 6)
+        self.assertEqual(sum(row["challenge_id"] == "invoice-total" for row in roster), 3)
+        code = roster[0]["code"]
+        invite = {"code": code}
+        candidate = self.client()
+        self.assertIsNone(candidate.post("/v1/check-in", json=invite).json()["candidate"])
+        self.assertEqual(candidate.post("/v1/check-in/begin", json=invite).status_code, 403)
+        qr = self.owner.post(f"/v1/drives/{drive_id}/invitations/qr", json={"origin": "https://proofloop.example", **invite})
+        self.assertEqual(qr.status_code, 200, qr.text[:100] if not qr.is_success else "")
+        self.assertTrue(qr.content.startswith(b"\x89PNG"))
+        exported = self.owner.get(f"/v1/drives/{drive_id}/invitations.xlsx", params={"origin": "https://proofloop.example"})
+        self.assertEqual(exported.status_code, 200)
+        book = load_workbook(io.BytesIO(exported.content))
+        self.assertEqual(book.active.max_row, 7)
+        self.assertEqual(book.active["G2"].value, "https://proofloop.example/join#code=" + code)
+
+        now = int(time.time())
+        with store.db() as connection:
+            connection.execute(store.sql("UPDATE drives SET opens = ?, closes = ? WHERE id = ?"), (now - 60, now + 300, drive_id))
+        self.assertEqual(candidate.post("/v1/check-in", json=invite).json()["candidate"], roster[0]["name"])
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            responses = list(executor.map(lambda _: candidate.post("/v1/check-in/begin", json=invite), range(4)))
+        self.assertTrue(all(item.status_code == 200 for item in responses), [item.status_code for item in responses])
+        records = [item.json() for item in responses]
+        self.assertEqual(len({item["session"]["id"] for item in records}), 1)
+        self.assertEqual(len({item["access"] for item in records}), 1)
+        session = records[0]["session"]
+        self.assertEqual(session["deadline"], now + 300)
+        self.assertEqual(session["challenge"]["id"], roster[0]["challenge_id"])
+        self.assertNotIn("reference", session["challenge"])
+        self.assertTrue(all(case["id"] not in {"case-5", "case-6", "case-7", "case-8"} for case in session["challenge"]["cases"]))
+        self.assertEqual(candidate.get("/v1/sessions/" + session["id"], headers={"X-Session-Key": records[0]["access"]}).status_code, 200)
+
+        other = self.client()
+        self.assertEqual(self.signup(other, "other@example.test").status_code, 201)
+        self.assertEqual(other.get("/v1/drives/" + drive_id).status_code, 404)
+        self.assertEqual(other.get("/v1/evaluation/" + session["id"]).status_code, 404)
+        self.assertEqual(other.get("/v1/evaluation").json(), [])
+        self.assertEqual(self.owner.get("/v1/evaluation", params={"drive_id": drive_id}).json()[0]["id"], session["id"])
+        self.assertEqual(candidate.get("/v1/evaluation", headers={"X-Workspace-Key": "legacy-test-key"}).json(), [])
+        with store.db() as connection:
+            connection.execute(store.sql("UPDATE drives SET closes = ? WHERE id = ?"), (now - 1, drive_id))
+        self.assertEqual(candidate.post("/v1/check-in/begin", json=invite).status_code, 410)
+
+    def test_team_signup_login_and_excel_validation(self):
+        invited = self.owner.post("/v1/team/invitations", json={"email": "review@example.test"})
+        self.assertEqual(invited.status_code, 201)
+        token = invited.json()["token"]
+        reviewer = self.client()
+        self.assertEqual(self.signup(reviewer, "wrong@example.test", invitation=token).status_code, 400)
+        registered = self.signup(reviewer, "review@example.test", invitation=token)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        self.assertEqual(registered.json()["role"], "evaluator")
+        self.assertEqual(registered.json()["workspace_id"], self.workspace_id)
+        self.assertEqual(self.signup(self.client(), "review@example.test", invitation=token).status_code, 400)
+        self.assertEqual(reviewer.get("/v1/evaluation").status_code, 200)
+        self.assertEqual(reviewer.get("/v1/drives").status_code, 403)
+        self.assertEqual(reviewer.get("/v1/admin/challenges").status_code, 403)
+        self.assertEqual(reviewer.post("/v1/account/logout").status_code, 204)
+        self.assertEqual(reviewer.get("/v1/account").status_code, 401)
+        self.assertEqual(reviewer.post("/v1/account/login", json={"email": "review@example.test", "password": "bad"}).status_code, 401)
+        self.assertEqual(reviewer.post("/v1/account/login", json={"email": "review@example.test", "password": self.password}).status_code, 200)
+
+        duplicates = [("First", "student@example.test", "", 1), ("Second", "STUDENT@example.test", "", 2)]
+        malformed = [("=1+1", "formula@example.test", "", 3)]
+        for sample in (duplicates, malformed):
+            error = self.owner.post("/v1/drives/preview", files={"file": xlsx(sample)})
+            self.assertEqual(error.status_code, 422)
+        valid = self.owner.post("/v1/drives/preview", files={"file": xlsx([("First", "student@example.test", "Engineering", 1)])})
+        self.assertEqual(valid.json(), {"count": 1, "sample": [{"name": "First", "email": "student@example.test", "department": "Engineering", "external_id": "1"}]})

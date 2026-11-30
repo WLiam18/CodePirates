@@ -6,6 +6,7 @@ import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "./globals.css";
+import "./studio.css";
 
 export const metadata: Metadata = {
   title: "ProofLoop — Assessment Studio",

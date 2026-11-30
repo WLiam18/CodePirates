@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import grading, intelligence, runner, store
+from . import accounts, drives, grading, intelligence, runner, store
 from .catalog import COMMON_RUBRIC
 
 def identifier():
@@ -122,6 +122,23 @@ def role(key, admin=False):
     if not any(value and hmac.compare_digest(value, key or "") for value in configured):
         raise HTTPException(403, "An authorized workspace access key is required.")
 
+def workspace_scope(request, key, admin=False):
+    if key:
+        role(key, admin=admin)
+        return None
+    user = accounts.current(request)
+    if not user:
+        raise HTTPException(403, "Sign in to your workspace to continue.")
+    if admin and user["role"] != "admin":
+        raise HTTPException(403, "Only workspace administrators can do this.")
+    return user["workspace_id"]
+
+def review_record(request, key, session_id):
+    scope = workspace_scope(request, key)
+    if store.session_workspace(session_id) != scope:
+        raise HTTPException(404, "Record not found")
+    return expire(lookup("sessions", session_id))
+
 class Case(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     name: str = Field(min_length=1, max_length=100)
@@ -196,6 +213,8 @@ async def lifespan(app):
     yield
 
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
+app.include_router(accounts.router)
+app.include_router(drives.router)
 
 @app.middleware("http")
 async def verify_proxy(request: Request, call_next):
@@ -212,23 +231,24 @@ GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
 @app.get("/health")
 def health():
     runner_name = "Vercel Sandbox" if os.getenv("PROOFLOOP_RUNNER_URL") else "Judge0" if os.getenv("JUDGE0_URL") else "Docker"
-    return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")), "runner": runner_name}
+    return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")),
+            "runner": runner_name, "release": os.getenv("PROOFLOOP_RELEASE")}
 
 @app.get("/v1/challenges")
 def challenges():
     return [packed_challenge(record) for record in store.collection("challenges") if record["published"]]
 
 @app.get("/v1/admin/challenges")
-def admin_index(key: AdminKey = None):
-    role(key, admin=True)
-    return store.collection("challenges")
+def admin_index(request: Request, key: AdminKey = None):
+    scope = workspace_scope(request, key, admin=True)
+    return list(store.workspace_challenges(scope).values()) if scope else store.collection("challenges")
 
 @app.put("/v1/admin/challenges/{slug}")
-def admin_save(slug: str, payload: Challenge, key: AdminKey = None):
-    role(key, admin=True)
+def admin_save(slug: str, payload: Challenge, request: Request, key: AdminKey = None):
+    scope = workspace_scope(request, key, admin=True)
     if slug != payload.id:
         raise HTTPException(422, "Challenge ID does not match this route")
-    previous = store.get("challenges", slug)
+    previous = store.workspace_challenges(scope).get(slug) if scope else store.get("challenges", slug)
     record = payload.model_dump()
     record["version"] = previous["version"] + 1 if previous else 1
     if record["published"] and (not previous or any(record[field] != previous[field] for field in ("reference", "regression", "language", "cases", "published"))):
@@ -241,7 +261,10 @@ def admin_save(slug: str, payload: Challenge, key: AdminKey = None):
             raise HTTPException(422, "Reference solution must pass every build test.")
         if not any(not row["passed"] and not row["hidden"] and not row["error"] for row in debug):
             raise HTTPException(422, "The mutation must produce a wrong result on a public debug test.")
-    store.write_challenge(record)
+    if scope:
+        store.write_workspace_challenge(scope, record)
+    else:
+        store.write_challenge(record)
     return record
 
 @app.post("/v1/challenges/{slug}/join", status_code=201)
@@ -252,6 +275,11 @@ def join(slug: str, payload: Join):
     instance = initial(record, payload.candidate)
     store.create_session(instance)
     return {"access": instance["access"], "session": view(instance)}
+
+@app.post("/v1/check-in/begin")
+def begin_drive(payload: drives.CheckIn, request: Request):
+    record = expire(drives.redeem(payload, request, initial))
+    return {"access": record["access"], "session": view(record)}
 
 @app.get("/v1/sessions/{key}")
 def read(key: str, access: CandidateKey = None):
@@ -398,26 +426,24 @@ def submit(key: str, final: bool = False, access: CandidateKey = None):
     return view(record)
 
 @app.get("/v1/evaluation")
-def evaluation(key: AdminKey = None):
-    role(key)
-    return [summary(expire(row)) for row in sorted(store.collection("sessions"), key=lambda row: row["started"], reverse=True)]
+def evaluation(request: Request, key: AdminKey = None, drive_id: str | None = None):
+    scope = workspace_scope(request, key)
+    return [summary(expire(row)) for row in sorted(store.evaluation_records(scope, drive_id), key=lambda row: row["started"], reverse=True)]
 
 @app.get("/v1/evaluation/export.xlsx")
-def download(key: AdminKey = None):
-    role(key)
-    return Response(grading.export(expire(row) for row in store.collection("sessions")),
+def download(request: Request, key: AdminKey = None, drive_id: str | None = None):
+    scope = workspace_scope(request, key)
+    return Response(grading.export(expire(row) for row in store.evaluation_records(scope, drive_id)),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="proofloop-scorecards.xlsx"'})
 
 @app.get("/v1/evaluation/{session_id}")
-def review(session_id: str, key: AdminKey = None):
-    role(key)
-    return view(expire(lookup("sessions", session_id)), evaluator=True)
+def review(session_id: str, request: Request, key: AdminKey = None):
+    return view(review_record(request, key, session_id), evaluator=True)
 
 @app.put("/v1/evaluation/{session_id}/note")
-def note(session_id: str, payload: Notes, key: AdminKey = None):
-    role(key)
-    record = expire(lookup("sessions", session_id))
+def note(session_id: str, payload: Notes, request: Request, key: AdminKey = None):
+    record = review_record(request, key, session_id)
     if active_operation(record):
         raise HTTPException(409, "The session is processing a request.")
     record["note"] = payload.note
@@ -426,9 +452,8 @@ def note(session_id: str, payload: Notes, key: AdminKey = None):
     return {"saved": True}
 
 @app.put("/v1/evaluation/{session_id}/rubric/{criterion_id}")
-def adjust_rubric(session_id: str, criterion_id: str, payload: Adjustment, key: AdminKey = None):
-    role(key)
-    record = expire(lookup("sessions", session_id))
+def adjust_rubric(session_id: str, criterion_id: str, payload: Adjustment, request: Request, key: AdminKey = None):
+    record = review_record(request, key, session_id)
     if active_operation(record) or record["stage"] not in ("complete", "expired"):
         raise HTTPException(409, "Wait until the assessment has ended.")
     row = next((item for item in record.get("graded_rubric", []) if item["id"] == criterion_id), None)

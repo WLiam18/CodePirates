@@ -378,20 +378,20 @@ export function Admin({
               )}
             </div>
             <div className="management-actions">
-              {item.published && (
+              {item.published && workspace && (
                 <button
                   className="btn secondary small"
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(
-                        location.origin + "/?challenge=" + item.id,
+                        location.origin + "/practice?challenge=" + item.id,
                       );
                       setNotice("Candidate link copied");
                     } catch {
                       setError(
                         "Clipboard unavailable. Candidate link: " +
                           location.origin +
-                          "/?challenge=" +
+                          "/practice?challenge=" +
                           item.id,
                       );
                     }
@@ -432,10 +432,13 @@ export function Admin({
 export function Evaluate({
   workspace,
   initial,
+  driveId,
 }: {
   workspace: string;
   initial: Summary[];
+  driveId?: string;
 }) {
+  const query = driveId ? "?drive_id=" + encodeURIComponent(driveId) : "";
   const [records, setRecords] = useState(initial);
   const [detail, setDetail] = useState<Session>();
   const [note, setNote] = useState("");
@@ -463,13 +466,13 @@ export function Evaluate({
   useEffect(() => {
     const timer = window.setInterval(
       () =>
-        request<Summary[]>("/evaluation", { workspace })
+        request<Summary[]>("/evaluation" + query, { workspace })
           .then(setRecords)
           .catch(() => {}),
       12000,
     );
     return () => window.clearInterval(timer);
-  }, [workspace]);
+  }, [workspace, query]);
 
   async function load(id: string) {
     setError("");
@@ -485,8 +488,8 @@ export function Evaluate({
   async function download() {
     setError("");
     try {
-      const response = await fetch("/api/v1/evaluation/export.xlsx", {
-        headers: { "X-Workspace-Key": workspace },
+      const response = await fetch("/api/v1/evaluation/export.xlsx" + query, {
+        headers: workspace ? { "X-Workspace-Key": workspace } : undefined,
       });
       if (!response.ok) throw new Error("Excel export failed.");
       const url = URL.createObjectURL(await response.blob());

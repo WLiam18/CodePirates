@@ -1,0 +1,372 @@
+import io
+import json
+import re
+import secrets
+import time
+import uuid
+from collections import Counter
+from datetime import UTC, datetime
+from typing import Annotated
+from urllib.parse import urlsplit
+from zipfile import BadZipFile, ZipFile
+
+import qrcode
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from pydantic import BaseModel, Field
+
+from . import accounts, store
+
+router = APIRouter(prefix="/v1")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_ROSTER = 500
+MAX_FILE = 3_000_000
+CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+HEADER_ALIASES = {
+    "name": "name", "full name": "name", "candidate name": "name",
+    "email": "email", "email address": "email", "candidate email": "email",
+    "department": "department", "branch": "department", "program": "department",
+    "candidate id": "external_id", "student id": "external_id", "roll number": "external_id",
+}
+
+
+def read_roster(data):
+    if len(data) > MAX_FILE:
+        raise HTTPException(413, "Upload an Excel workbook under 3 MB.")
+    try:
+        with ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 160 or sum(x.file_size for x in entries) > 16_000_000:
+                raise HTTPException(422, "This workbook exceeds the size limit when opened.")
+        book = load_workbook(io.BytesIO(data), read_only=True, keep_links=False)
+    except (OSError, ValueError, BadZipFile, KeyError, SyntaxError) as error:
+        raise HTTPException(422, "Upload a valid .xlsx workbook.") from error
+    try:
+        sheet = book.active
+        if sheet is None:
+            raise HTTPException(422, "The workbook has no worksheet.")
+        if sheet.max_row and sheet.max_row > MAX_ROSTER + 1:
+            raise HTTPException(422, f"Keep the roster within the first {MAX_ROSTER + 1} worksheet rows.")
+        rows = sheet.iter_rows(max_col=30, max_row=MAX_ROSTER + 2)
+        first = next(rows, [])
+        positions = {}
+        for index, cell in enumerate(first):
+            name = " ".join(re.sub(r"[_-]", " ", str(cell.value or "")).strip().lower().split())
+            key = HEADER_ALIASES.get(name)
+            if key:
+                if key in positions:
+                    raise HTTPException(422, f"The {name} column appears more than once.")
+                positions[key] = index
+        if not {"name", "email"} <= positions.keys():
+            raise HTTPException(422, "The first row needs Name and Email column headers.")
+        result, emails, external_ids = [], set(), set()
+        for row_number, row in enumerate(rows, start=2):
+            if not any(cell.value is not None for cell in row):
+                continue
+            if len(result) == MAX_ROSTER:
+                raise HTTPException(422, f"Use at most {MAX_ROSTER} candidate rows per drive.")
+            selected = {key: row[index] for key, index in positions.items()}
+            if any(cell.data_type in {"f", "e"} for cell in selected.values()):
+                raise HTTPException(422, f"Use plain values in row {row_number}.")
+            row_data = {key: str(cell.value).strip() if cell.value is not None else "" for key, cell in selected.items()}
+            name, department, external_id = (row_data.get(key, "") for key in ("name", "department", "external_id"))
+            if not name or len(name) > 80 or len(department) > 100 or len(external_id) > 100:
+                raise HTTPException(422, f"Check the name and field lengths in row {row_number}.")
+            try:
+                email = accounts.normalized_email(row_data["email"])
+            except ValueError as error:
+                raise HTTPException(422, f"Enter a valid email in row {row_number}.") from error
+            if email in emails or (external_id and external_id.casefold() in external_ids):
+                raise HTTPException(422, f"Duplicate email or candidate ID in row {row_number}.")
+            emails.add(email)
+            if external_id:
+                external_ids.add(external_id.casefold())
+            result.append({"name": name, "email": email, "department": department, "external_id": external_id})
+        if not result:
+            raise HTTPException(422, "Add at least one candidate row.")
+        return result
+    except (OSError, ValueError, TypeError, SyntaxError) as error:
+        raise HTTPException(422, "The worksheet could not be read.") from error
+    finally:
+        book.close()
+
+
+def drive_state(opens, closes):
+    now = time.time()
+    return "scheduled" if now < opens else "closed" if now >= closes else "open"
+
+
+def pick_assignments(pool, count):
+    random = secrets.SystemRandom()
+    assignments = []
+    while len(assignments) < count:
+        group = list(pool)
+        random.shuffle(group)
+        assignments.extend(group)
+    return assignments[:count]
+
+
+def code_for_display(code):
+    return "-".join(code[index:index + 4] for index in range(0, len(code), 4))
+
+
+def checkin_link(origin, code):
+    return f"{origin}/join#code={code_for_display(code)}"
+
+
+def validate_origin(origin):
+    try:
+        url = urlsplit(origin)
+        if url.scheme in ("http", "https") and url.hostname and not (url.username or url.password or url.query or url.fragment) and url.path in ("", "/"):
+            return f"{url.scheme}://{url.netloc}"
+    except ValueError:
+        pass
+    raise HTTPException(422, "Use a valid website origin.")
+
+
+def owned_drive(connection, workspace_id, drive_id):
+    row = connection.execute(store.sql("SELECT id, name, opens, closes, challenges FROM drives WHERE id = ? AND workspace_id = ?"),
+                             (drive_id, workspace_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "Placement drive not found.")
+    return row
+
+
+def invite_rows(connection, drive_id):
+    return connection.execute(store.sql("""
+        SELECT i.code, i.candidate, i.challenge_id, i.session_id, s.data
+        FROM drive_invites i LEFT JOIN sessions s ON s.id = i.session_id
+        WHERE drive_id = ?
+    """), (drive_id,)).fetchall()
+
+
+def status_for(data):
+    if not data:
+        return "invited"
+    record = json.loads(data)
+    if record["stage"] in ("complete", "expired"):
+        return record["stage"]
+    return "expired" if record["deadline"] <= time.time() else "started"
+
+
+def drive_view(row, status):
+    drive_id, name, opens, closes, encoded = row
+    pool = json.loads(encoded)
+    return {
+        "id": drive_id, "name": name, "opens": opens, "closes": closes,
+        "status": drive_state(opens, closes), "count": sum(status.values()),
+        "started": sum(status.values()) - status["invited"],
+        "completed": status["complete"],
+        "challenges": [{"id": key, "title": item["title"]} for key, item in pool.items()],
+    }
+
+
+def workbook_response(headers, rows, filename):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Candidates"
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+    for cell in sheet[1]:
+        cell.font = Font(color="FFFFFF", bold=True)
+        cell.fill = PatternFill("solid", fgColor="363AC7")
+    for column in sheet.columns:
+        sheet.column_dimensions[column[0].column_letter].width = min(65, max(16, max(len(str(cell.value or "")) for cell in column) + 3))
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return Response(buffer.getvalue(), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/drives/template.xlsx")
+def template(request: Request):
+    accounts.require(request, admin=True)
+    return workbook_response(["Name", "Email", "Department", "Candidate ID"],
+                             [["Jordan Ellis", "jordan@example.com", "Computer Science", "S-101"]], "roster-template.xlsx")
+
+
+@router.post("/drives/preview")
+def preview(request: Request, file: Annotated[UploadFile, File()]):
+    accounts.require(request, admin=True)
+    roster = read_roster(file.file.read(MAX_FILE + 1)) if file.filename and file.filename.lower().endswith(".xlsx") else None
+    if roster is None:
+        raise HTTPException(422, "Choose an .xlsx workbook.")
+    return {"count": len(roster), "sample": roster[:5]}
+
+
+@router.get("/drives")
+def index(request: Request):
+    user = accounts.require(request, admin=True)
+    with store.db() as connection:
+        drives = connection.execute(store.sql("SELECT id, name, opens, closes, challenges FROM drives WHERE workspace_id = ? ORDER BY opens DESC"),
+                                    (user["workspace_id"],)).fetchall()
+        statuses = {}
+        for drive_id, data in connection.execute(store.sql("""
+            SELECT d.id, s.data FROM drives d
+            JOIN drive_invites i ON i.drive_id = d.id LEFT JOIN sessions s ON s.id = i.session_id
+            WHERE d.workspace_id = ?
+        """), (user["workspace_id"],)):
+            statuses.setdefault(drive_id, Counter())[status_for(data)] += 1
+    return [drive_view(row, statuses.get(row[0], Counter())) for row in drives]
+
+
+@router.post("/drives", status_code=201)
+async def create(request: Request, file: Annotated[UploadFile, File()], name: Annotated[str, Form(max_length=100)],
+                 opens: Annotated[datetime, Form()], closes: Annotated[datetime, Form()],
+                 challenge_ids: Annotated[list[str], Form()]):
+    # DB and workbook work are synchronous. Keep them off the ASGI event loop.
+    from starlette.concurrency import run_in_threadpool
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "Choose an .xlsx workbook.")
+    data = await file.read(MAX_FILE + 1)
+    return await run_in_threadpool(create_drive, request, data, name, opens, closes, challenge_ids)
+
+
+def create_drive(request, data, name, opens, closes, challenge_ids):
+    user = accounts.require(request, admin=True)
+    name = name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a drive name.")
+    if opens.tzinfo is None or closes.tzinfo is None:
+        raise HTTPException(422, "Enter the opening and closing time with a timezone.")
+    start, end = int(opens.timestamp()), int(closes.timestamp())
+    now = time.time()
+    if start < int(now) or start > now + 365 * 86400 or end <= start or end - start > 7 * 86400:
+        raise HTTPException(422, "Schedule a future window of up to seven days, within the next year.")
+    available = store.workspace_challenges(user["workspace_id"])
+    selected = set(challenge_ids)
+    if not 1 <= len(selected) <= 20 or any(key not in available or not available[key]["published"] for key in selected):
+        raise HTTPException(422, "Choose up to 20 published challenges.")
+    pool = {key: available[key] for key in sorted(selected)}
+    if end - start < max(item["minutes"] for item in pool.values()) * 60:
+        raise HTTPException(422, "Allow enough time for the longest selected challenge.")
+    roster = read_roster(data)
+    drive_id = uuid.uuid4().hex
+    assignments = pick_assignments(pool, len(roster))
+    encoded = json.dumps(pool)
+    with store.db() as connection:
+        connection.execute(store.sql("INSERT INTO drives (id, workspace_id, name, opens, closes, challenges) VALUES (?, ?, ?, ?, ?, ?)"),
+                           (drive_id, user["workspace_id"], name, start, end, encoded))
+        for candidate, challenge_id in zip(roster, assignments):
+            code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+            connection.execute(store.sql("INSERT INTO drive_invites (code, drive_id, candidate, challenge_id) VALUES (?, ?, ?, ?)"),
+                               (code, drive_id, json.dumps(candidate), challenge_id))
+    return drive_view((drive_id, name, start, end, encoded), Counter(invited=len(roster)))
+
+
+@router.get("/drives/{drive_id}")
+def detail(drive_id: str, request: Request):
+    user = accounts.require(request, admin=True)
+    with store.db() as connection:
+        row = owned_drive(connection, user["workspace_id"], drive_id)
+        roster = [{**json.loads(candidate), "code": code_for_display(code), "challenge_id": challenge_id,
+                   "session_id": session_id, "status": status_for(data)}
+                  for code, candidate, challenge_id, session_id, data in invite_rows(connection, drive_id)]
+    roster.sort(key=lambda item: (item["name"].casefold(), item["email"]))
+    return {**drive_view(row, Counter(row["status"] for row in roster)), "roster": roster}
+
+
+@router.get("/drives/{drive_id}/invitations.xlsx")
+def export(drive_id: str, origin: str, request: Request):
+    user = accounts.require(request, admin=True)
+    origin = validate_origin(origin)
+    with store.db() as connection:
+        row = owned_drive(connection, user["workspace_id"], drive_id)
+        pool = json.loads(row[4])
+        roster = []
+        for code, encoded, challenge_id, _, _ in invite_rows(connection, drive_id):
+            candidate = json.loads(encoded)
+            roster.append([candidate["name"], candidate["email"], candidate["department"], candidate["external_id"],
+                           pool[challenge_id]["title"], code_for_display(code), checkin_link(origin, code),
+                           datetime.fromtimestamp(row[2], UTC).isoformat(),
+                           datetime.fromtimestamp(row[3], UTC).isoformat()])
+    roster.sort(key=lambda item: item[0].casefold())
+    return workbook_response(["Name", "Email", "Department", "Candidate ID", "Assigned challenge", "Access code", "Check-in link",
+                              "Opens (ISO 8601)", "Closes (ISO 8601)"], roster, "placement-invitations.xlsx")
+
+
+class QRInvitation(BaseModel):
+    code: str = Field(max_length=40)
+    origin: str = Field(max_length=300)
+
+
+@router.post("/drives/{drive_id}/invitations/qr")
+def qr(drive_id: str, payload: QRInvitation, request: Request):
+    user = accounts.require(request, admin=True)
+    origin = validate_origin(payload.origin)
+    value = normalize_code(payload.code)
+    with store.db() as connection:
+        owned_drive(connection, user["workspace_id"], drive_id)
+        found = connection.execute(store.sql("SELECT 1 FROM drive_invites WHERE code = ? AND drive_id = ?"),
+                                   (value, drive_id)).fetchone()
+    if not found:
+        raise HTTPException(404, "Candidate invitation not found.")
+    buffer = io.BytesIO()
+    qrcode.make(checkin_link(origin, value), box_size=8, border=4).save(buffer, format="PNG")
+    return Response(buffer.getvalue(), media_type="image/png")
+
+
+class CheckIn(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+
+
+def normalize_code(code):
+    return re.sub(r"[\s-]", "", code).upper()
+
+
+def find_invite(connection, raw):
+    code = normalize_code(raw)
+    if len(code) != 16 or any(char not in CODE_ALPHABET for char in code):
+        raise HTTPException(404, "This access code is invalid. Check your invitation and try again.")
+    row = connection.execute(store.sql("""
+        SELECT d.id, d.workspace_id, d.name, d.opens, d.closes, d.challenges, i.candidate, i.challenge_id, i.session_id
+        FROM drive_invites i JOIN drives d ON d.id = i.drive_id WHERE i.code = ?
+    """), (code,)).fetchone()
+    if not row:
+        raise HTTPException(404, "This access code is invalid. Check your invitation and try again.")
+    return code, row
+
+
+@router.post("/check-in")
+def check_in(payload: CheckIn, request: Request):
+    accounts.limit(request, "drive-inspect", 1600, 60)
+    with store.db() as connection:
+        _, row = find_invite(connection, payload.code)
+    status = drive_state(row[3], row[4])
+    return {"name": row[2], "opens": row[3], "closes": row[4], "status": status,
+            "candidate": json.loads(row[6])["name"] if status == "open" else None,
+            "started": bool(row[8]) if status == "open" else False}
+
+
+def redeem(payload, request, initialize):
+    accounts.limit(request, "drive-redeem", 800, 60)
+    with store.db() as connection:
+        code, row = find_invite(connection, payload.code)
+        drive_id, workspace_id, _, opens, closes, challenges, candidate, challenge_id, existing = row
+        if time.time() < opens:
+            raise HTTPException(403, "Check-in has not opened yet.")
+        if time.time() >= closes:
+            raise HTTPException(410, "This placement drive has closed.")
+        if not existing:
+            challenge = json.loads(challenges)[challenge_id]
+            record = initialize(challenge, json.loads(candidate)["name"])
+            record["deadline"] = min(record["deadline"], closes)
+            changed = connection.execute(store.sql("UPDATE drive_invites SET session_id = ? WHERE code = ? AND session_id IS NULL"),
+                                         (record["id"], code)).rowcount
+            if time.time() >= closes:
+                raise HTTPException(410, "This placement drive has closed.")
+            if changed:
+                store.insert_session(connection, record)
+                connection.execute(store.sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, ?)"),
+                                   (record["id"], workspace_id, drive_id))
+                return record
+            existing = connection.execute(store.sql("SELECT session_id FROM drive_invites WHERE code = ?"), (code,)).fetchone()[0]
+        saved = connection.execute(store.sql("SELECT data, revision FROM sessions WHERE id = ?"), (existing,)).fetchone()
+    return {**json.loads(saved[0]), "_revision": saved[1]}

@@ -1,0 +1,342 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  CodeXml,
+  ScanLine,
+  ShieldCheck,
+} from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Logo } from "./identity";
+import { ErrorBox } from "./ui";
+import { request, type Account, type Credentials, type Session } from "./types";
+
+type CheckIn = {
+  name: string;
+  opens: number;
+  closes: number;
+  status: "scheduled" | "open" | "closed";
+  candidate: string | null;
+  started: boolean;
+};
+
+const dateTime = (value: number) =>
+  new Intl.DateTimeFormat(undefined, {
+    dateStyle: "full",
+    timeStyle: "short",
+  }).format(new Date(value * 1000));
+
+export function AuthPortal({
+  variant,
+}: {
+  variant: "sign-in" | "sign-up" | "join";
+}) {
+  const signup = variant === "sign-up";
+  const join = variant === "join";
+  const router = useRouter();
+  const [invitation, setInvitation] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [checked, setChecked] = useState<CheckIn>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    if (variant === "join" && params.has("code"))
+      setInviteCode(params.get("code")!.slice(0, 40));
+    if (variant === "sign-up" && params.has("invite"))
+      setInvitation(params.get("invite")!.slice(0, 100));
+    if (params.has("code") || params.has("invite"))
+      window.history.replaceState(null, "", window.location.pathname);
+  }, [variant]);
+
+  async function accountSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await request<Account>(signup ? "/account/signup" : "/account/login", {
+        method: "POST",
+        data: {
+          email: fields.get("email"),
+          password: fields.get("password"),
+          ...(signup
+            ? {
+                name: fields.get("name"),
+                workspace: fields.get("workspace") || "",
+                invitation,
+              }
+            : {}),
+        },
+      });
+      router.replace("/workspace");
+    } catch (failure) {
+      setError((failure as Error).message);
+      setBusy(false);
+    }
+  }
+
+  async function check(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const info = await request<CheckIn>("/check-in", {
+        method: "POST",
+        data: { code: inviteCode },
+      });
+      setChecked(info);
+    } catch (failure) {
+      setChecked(undefined);
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function begin() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ access: string; session: Session }>(
+        "/check-in/begin",
+        {
+          method: "POST",
+          data: { code: inviteCode },
+        },
+      );
+      const credentials: Credentials = {
+        id: result.session.id,
+        access: result.access,
+      };
+      sessionStorage.setItem(
+        "proofloop-drive-session",
+        JSON.stringify(credentials),
+      );
+      router.replace("/practice?drive=1");
+    } catch (failure) {
+      setError((failure as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="portal-layout">
+      <div className="portal-content">
+        <header className="portal-header">
+          <Logo />
+          <Link href="/" className="portal-back">
+            <ArrowLeft size={15} /> Home
+          </Link>
+        </header>
+        <section className="portal-form">
+          <div className="portal-icon">
+            {join ? <ScanLine size={23} /> : <ShieldCheck size={23} />}
+          </div>
+          <h1>
+            {join
+              ? "Candidate check-in"
+              : signup
+                ? invitation
+                  ? "Join your hiring team"
+                  : "Create your workspace"
+                : "Welcome back"}
+          </h1>
+          <p>
+            {join
+              ? "Use the unique code from your placement drive invitation."
+              : signup
+                ? invitation
+                  ? "Create your evaluator account using the email on your invitation."
+                  : "Set up your hiring team’s assessment workspace."
+                : "Sign in to manage drives and review assessment results."}
+          </p>
+          {join ? (
+            <>
+              <form onSubmit={check}>
+                <label htmlFor="checkin-code">Access code</label>
+                <input
+                  id="checkin-code"
+                  className="checkin-code"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  maxLength={40}
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  required
+                  value={inviteCode}
+                  onChange={(event) => {
+                    setInviteCode(event.target.value.toUpperCase());
+                    setChecked(undefined);
+                    setError("");
+                  }}
+                />
+                <ErrorBox error={error} />
+                {!checked || checked.status !== "open" ? (
+                  <button
+                    className="studio-btn accent portal-submit"
+                    disabled={busy}
+                  >
+                    {busy
+                      ? "Checking…"
+                      : checked
+                        ? "Check again"
+                        : "Check access"}
+                    <ArrowRight size={17} />
+                  </button>
+                ) : null}
+              </form>
+              {checked ? (
+                <div
+                  className={"checkin-status " + checked.status}
+                  role="status"
+                >
+                  <strong>{checked.name}</strong>
+                  <p>
+                    {checked.status === "scheduled"
+                      ? "This drive hasn’t opened yet."
+                      : checked.status === "closed"
+                        ? "This drive has closed."
+                        : `Your access is open, ${checked.candidate}.`}
+                  </p>
+                  <dl>
+                    <dt>Opens</dt>
+                    <dd>{dateTime(checked.opens)}</dd>
+                    <dt>Closes</dt>
+                    <dd>{dateTime(checked.closes)}</dd>
+                  </dl>
+                  {checked.status === "open" && (
+                    <button
+                      className="studio-btn accent portal-submit"
+                      disabled={busy}
+                      onClick={() => void begin()}
+                    >
+                      {busy
+                        ? "Opening…"
+                        : checked.started
+                          ? "Resume assessment"
+                          : "Start timed assessment"}
+                      <ArrowRight size={17} />
+                    </button>
+                  )}
+                </div>
+              ) : null}
+              <p className="portal-switch">
+                Want to try ProofLoop?{" "}
+                <Link href="/practice">Open practice</Link>
+              </p>
+            </>
+          ) : (
+            <>
+              <form onSubmit={accountSubmit}>
+                {signup && (
+                  <>
+                    <label htmlFor="account-name">Full name</label>
+                    <input
+                      id="account-name"
+                      name="name"
+                      autoComplete="name"
+                      maxLength={80}
+                      required
+                    />
+                  </>
+                )}
+                {signup && !invitation && (
+                  <>
+                    <label htmlFor="account-workspace">Workspace name</label>
+                    <input
+                      id="account-workspace"
+                      name="workspace"
+                      autoComplete="organization"
+                      maxLength={100}
+                      required
+                    />
+                  </>
+                )}
+                <label htmlFor="account-email">Work email</label>
+                <input
+                  id="account-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={254}
+                  required
+                />
+                <label htmlFor="account-password">Password</label>
+                <input
+                  id="account-password"
+                  name="password"
+                  type="password"
+                  autoComplete={signup ? "new-password" : "current-password"}
+                  minLength={signup ? 12 : undefined}
+                  maxLength={128}
+                  required
+                  aria-describedby={signup ? "password-help" : undefined}
+                />
+                {signup && (
+                  <small id="password-help">Use at least 12 characters.</small>
+                )}
+                <ErrorBox error={error} />
+                <button
+                  className="studio-btn accent portal-submit"
+                  disabled={busy}
+                >
+                  {busy
+                    ? "Please wait…"
+                    : signup
+                      ? invitation
+                        ? "Accept invitation"
+                        : "Create workspace"
+                      : "Sign in"}
+                  <ArrowRight size={17} />
+                </button>
+              </form>
+              <p className="portal-switch">
+                {signup ? "Already have an account?" : "New to ProofLoop?"}{" "}
+                <Link href={signup ? "/sign-in" : "/sign-up"}>
+                  {signup ? "Sign in" : "Create a workspace"}
+                </Link>
+              </p>
+              <Link className="portal-candidate-link" href="/join">
+                <ScanLine size={16} /> Candidate check-in{" "}
+                <ArrowRight size={15} />
+              </Link>
+            </>
+          )}
+        </section>
+      </div>
+      <aside
+        className="portal-art"
+        aria-label={
+          join ? "Timed assessment information" : "ProofLoop workspace features"
+        }
+      >
+        <div className="portal-art-orbit orbit-first" />
+        <div className="portal-art-orbit orbit-second" />
+        <div className="portal-art-orbit orbit-third" />
+        <span className="portal-art-icon">
+          {join ? <ScanLine size={36} /> : <CalendarDays size={36} />}
+        </span>
+        <div className="portal-art-text">
+          <h2>
+            {join
+              ? "Your assessment starts here."
+              : "A clear view of every assessment."}
+          </h2>
+          <p>
+            {join
+              ? "Your hiring team sets the check-in window and the challenge is assigned before you start."
+              : "Schedule a batch, give each candidate their own access, and review the work in one place."}
+          </p>
+        </div>
+        <div className="portal-art-footer">
+          <CodeXml size={16} /> ProofLoop assessment workspace
+        </div>
+      </aside>
+    </main>
+  );
+}

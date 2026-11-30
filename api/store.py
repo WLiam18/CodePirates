@@ -33,6 +33,18 @@ def initialize():
     with db() as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
+        connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, role TEXT NOT NULL, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS account_sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires BIGINT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS team_invitations (token TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, email TEXT NOT NULL, expires BIGINT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)")
+        connection.execute("CREATE TABLE IF NOT EXISTS request_limits (id TEXT PRIMARY KEY, until BIGINT NOT NULL, hits INTEGER NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS workspace_challenges (workspace_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (workspace_id, id))")
+        connection.execute("CREATE TABLE IF NOT EXISTS drives (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, opens BIGINT NOT NULL, closes BIGINT NOT NULL, challenges TEXT NOT NULL)")
+        connection.execute("CREATE INDEX IF NOT EXISTS drives_workspace ON drives (workspace_id, opens)")
+        connection.execute("CREATE TABLE IF NOT EXISTS drive_invites (code TEXT PRIMARY KEY, drive_id TEXT NOT NULL, candidate TEXT NOT NULL, challenge_id TEXT NOT NULL, session_id TEXT UNIQUE)")
+        connection.execute("CREATE INDEX IF NOT EXISTS drive_invites_drive ON drive_invites (drive_id)")
+        connection.execute("CREATE TABLE IF NOT EXISTS session_workspaces (session_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, drive_id TEXT NOT NULL)")
+        connection.execute("CREATE INDEX IF NOT EXISTS session_workspaces_owner ON session_workspaces (workspace_id, drive_id)")
         for challenge in TEMPLATES:
             connection.execute(sql("INSERT INTO challenges (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
                                (challenge["id"], json.dumps(challenge)))
@@ -59,9 +71,43 @@ def write_challenge(record):
 
 def create_session(record):
     with db() as connection:
-        connection.execute(sql("INSERT INTO sessions (id, data) VALUES (?, ?)"),
-                           (record["id"], json.dumps(record)))
+        insert_session(connection, record)
     record["_revision"] = 0
+
+def insert_session(connection, record):
+    connection.execute(sql("INSERT INTO sessions (id, data) VALUES (?, ?)"),
+                       (record["id"], json.dumps(record)))
+
+def evaluation_records(workspace_id, drive_id=None):
+    query = "SELECT sessions.data, sessions.revision FROM sessions LEFT JOIN session_workspaces scope ON scope.session_id = sessions.id WHERE "
+    params = []
+    if workspace_id is None:
+        query += "scope.workspace_id IS NULL"
+    else:
+        query += "scope.workspace_id = ?"
+        params.append(workspace_id)
+    if drive_id:
+        query += " AND scope.drive_id = ?"
+        params.append(drive_id)
+    with db() as connection:
+        return [{**json.loads(data), "_revision": revision} for data, revision in connection.execute(sql(query), params)]
+
+def session_workspace(session_id):
+    with db() as connection:
+        row = connection.execute(sql("SELECT workspace_id FROM session_workspaces WHERE session_id = ?"), (session_id,)).fetchone()
+    return row[0] if row else None
+
+def workspace_challenges(workspace_id):
+    records = {challenge["id"]: {**challenge, "published": True} for challenge in TEMPLATES}
+    with db() as connection:
+        for key, data in connection.execute(sql("SELECT id, data FROM workspace_challenges WHERE workspace_id = ?"), (workspace_id,)):
+            records[key] = json.loads(data)
+    return records
+
+def write_workspace_challenge(workspace_id, record):
+    with db() as connection:
+        connection.execute(sql("INSERT INTO workspace_challenges (workspace_id, id, data) VALUES (?, ?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET data = excluded.data"),
+                           (workspace_id, record["id"], json.dumps(record)))
 
 def save_session(record):
     revision = record["_revision"]

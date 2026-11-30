@@ -2,6 +2,16 @@ const nextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   experimental: { cpus: 2 },
+  async redirects() {
+    return [
+      {
+        source: "/",
+        has: [{ type: "query", key: "challenge" }],
+        destination: "/practice",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {

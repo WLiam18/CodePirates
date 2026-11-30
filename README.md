@@ -24,7 +24,14 @@ npm run dev
 
 Set different random values for `ADMIN_ACCESS_KEY` and `EVALUATOR_ACCESS_KEY` in `.env`. Set `GROQ_API_KEY` there for a host-managed key, or enter a candidate key in **Provider settings**. Candidate keys stay in browser session storage and go to Groq via the assessment server. They are never written to assessment records. The Groq default is `openai/gpt-oss-120b`. Groq applies account-wide quotas and may return rate-limit errors during bursts.
 
-Open http://localhost:3000. **Challenge setup** accepts the administrator key. **Scorecards** accepts either workspace key. **Open assessment** starts a real, timed candidate session. The three templates are available to administrators, with Retry Scheduler published initially. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. It is separate from live assessments.
+Open http://localhost:3000 to create an organization workspace or try a timed practice assessment. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. Open `/practice?mode=legacy` with the configured access keys to review them.
+
+### Placement drives
+
+1. Create a workspace as an administrator. Use **Team access** to generate one-time evaluator invitations. Evaluators can review and export scorecards for their workspace.
+2. Open **Placement drives** and create a drive. Upload an Excel workbook with `Name` and `Email` headers in its first row. `Department` and `Candidate ID` are optional. The workspace provides a downloadable template.
+3. Select a published challenge pool and schedule the check-in window. The server freezes the challenge versions and assigns one randomly shuffled challenge to each candidate, balanced across the pool.
+4. Export the invitation spreadsheet or open an individual invite to download its QR code. Share each candidate's code or link privately. Candidates can start or resume only inside the scheduled window, and every attempt ends by closing time.
 
 ### Assessment sequence
 

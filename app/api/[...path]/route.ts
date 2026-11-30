@@ -12,16 +12,36 @@ async function forward(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
+  const origin = request.headers.get("origin");
+  const hostName = request.headers.get("host");
+  const sameOrigin =
+    origin === request.nextUrl.origin ||
+    origin === "https://" + hostName ||
+    origin === "http://" + hostName;
+  if (
+    request.method !== "GET" &&
+    (request.headers.get("sec-fetch-site") === "cross-site" ||
+      (origin && !sameOrigin))
+  ) {
+    return Response.json(
+      { detail: "This request must come from ProofLoop." },
+      { status: 403 },
+    );
+  }
   const headers = new Headers();
   for (const key of [
     "content-type",
     "x-workspace-key",
     "x-session-key",
     "x-groq-key",
+    "cookie",
   ]) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
+  const client = request.headers.get("x-vercel-forwarded-for")?.split(",")[0];
+  if (client && process.env.VERCEL === "1")
+    headers.set("X-ProofLoop-Client", client);
   try {
     const host = await assessmentHost();
     const url = new URL(
@@ -35,7 +55,7 @@ async function forward(
       headers,
       cache: "no-store",
       redirect: "error",
-      body: request.method === "GET" ? undefined : await request.text(),
+      body: request.method === "GET" ? undefined : await request.arrayBuffer(),
     });
     if (
       host.token &&
@@ -53,6 +73,9 @@ async function forward(
     for (const key of ["content-type", "content-disposition"]) {
       const value = response.headers.get(key);
       if (value) resultHeaders.set(key, value);
+    }
+    for (const cookie of response.headers.getSetCookie()) {
+      resultHeaders.append("Set-Cookie", cookie);
     }
     return new Response(response.body, {
       status: response.status,

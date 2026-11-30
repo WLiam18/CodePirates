@@ -121,6 +121,14 @@ export type Session = Summary & {
   note?: string;
 };
 export type Credentials = { id: string; access: string };
+export type Account = {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "evaluator";
+  workspace_id: string;
+  workspace: string;
+};
 export type Estimate = { context: Context; hint: string };
 
 export const format = (value: number) =>
@@ -146,6 +154,7 @@ export class RequestError extends Error {
   constructor(
     message: string,
     readonly retryAfter: number,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -165,13 +174,18 @@ export async function request<T>(
   if (options?.access) headers.set("X-Session-Key", options.access);
   if (options?.workspace) headers.set("X-Workspace-Key", options.workspace);
   if (options?.groq) headers.set("X-Groq-Key", options.groq);
-  if (options?.data !== undefined)
+  const multipart = options?.data instanceof FormData;
+  if (options?.data !== undefined && !multipart)
     headers.set("Content-Type", "application/json");
   const response = await fetch("/api/v1" + path, {
     method: options?.method,
     headers,
     body:
-      options?.data === undefined ? undefined : JSON.stringify(options.data),
+      options?.data === undefined
+        ? undefined
+        : multipart
+          ? (options.data as FormData)
+          : JSON.stringify(options.data),
     cache: "no-store",
   });
   if (!response.ok) {
@@ -186,6 +200,7 @@ export async function request<T>(
       response.status === 503
         ? Number(response.headers.get("Retry-After") || 0)
         : 0,
+      response.status,
     );
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
