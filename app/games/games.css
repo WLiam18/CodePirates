@@ -1,6 +1,5 @@
 /* Hallmark · theme: custom · shape: app screen · genre: playful · posture: restrained · idea: "Race positions follow verified prompt scores" · hero: midnight relay course · nav: product bar · footer: utility line · signature: race telemetry */
 /* Critique: carry the same relay course from the cover through the countdown and scoring track. */
-/* Hallmark · waive 38ii: The slanted title echoes the angle of each moving race marker. */
 :root {
   --circuit-bg: #101114;
   --circuit-panel: #17191e;
@@ -15,6 +14,7 @@
   --circuit-field: #1c1e24;
   --circuit-inset: #101217;
   --circuit-edge: #41444f;
+  --circuit-field-outline: #707585;
   --circuit-frame: #535459;
   --circuit-copy: #dcdae4;
   --circuit-art-screen: #111217;
@@ -105,6 +105,7 @@
   color: var(--circuit-copy);
   text-decoration: none;
   font-size: 0.88rem;
+  white-space: nowrap;
 }
 .circuit-nav > a:last-child:hover,
 .circuit-footer a:hover {
@@ -125,19 +126,6 @@
   align-items: center;
   border: 1px solid var(--circuit-edge);
   border-radius: 6px 28px 6px 6px;
-  background: var(--circuit-panel);
-}
-.circuit-cover > img {
-  object-fit: cover;
-  object-position: 69% 57%;
-  user-select: none;
-  z-index: -2;
-}
-.circuit-cover-shade {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
   background:
     linear-gradient(
       90deg,
@@ -146,7 +134,9 @@
       color-mix(in srgb, var(--circuit-art-screen) 38%, transparent) 46%,
       transparent 70%
     ),
-    linear-gradient(0deg, var(--circuit-art-shadow), transparent 26%);
+    linear-gradient(0deg, var(--circuit-art-shadow), transparent 26%),
+    var(--circuit-panel) url("/game/prompt-circuit.webp") 69% 57% / cover
+      no-repeat;
 }
 .circuit-cover-copy {
   position: relative;
@@ -165,9 +155,7 @@
   min-width: 0;
   margin: 16px 0 20px;
   font: 600 clamp(4.8rem, 9.6vw, 8.35rem) / 0.75 var(--circuit-display);
-  letter-spacing: -0.082em;
-  font-style: italic;
-  transform: translateX(-0.035em);
+  letter-spacing: -0.078em;
 }
 .circuit-cover p {
   color: var(--circuit-copy);
@@ -322,7 +310,7 @@
   padding: 8px 12px;
   background: var(--circuit-inset);
   color: var(--circuit-text);
-  border: 1px solid var(--circuit-edge);
+  border: 1px solid var(--circuit-field-outline);
   border-radius: 3px;
   color-scheme: dark;
 }
@@ -1002,49 +990,47 @@
   }
   .circuit-cover {
     min-height: 431px;
-  }
-  .circuit-cover > img {
-    object-position: 62% center;
-  }
-  .circuit-cover-shade {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--circuit-art-screen) 98%, transparent) 0%,
-      color-mix(in srgb, var(--circuit-art-screen) 81%, transparent) 29%,
-      color-mix(in srgb, var(--circuit-art-screen) 29%, transparent) 73%
-    );
+    background:
+      linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--circuit-art-screen) 98%, transparent) 0%,
+        color-mix(in srgb, var(--circuit-art-screen) 81%, transparent) 29%,
+        color-mix(in srgb, var(--circuit-art-screen) 29%, transparent) 73%
+      ),
+      var(--circuit-panel) url("/game/prompt-circuit.webp") 62% center / cover
+        no-repeat;
   }
   .circuit-entry,
   .circuit-room-grid,
   .circuit-arena-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 15px;
+    gap: 16px;
   }
   .circuit-entry {
-    padding-top: 22px;
+    padding-top: 24px;
   }
   .circuit-format {
-    padding: 0 0 7px;
+    padding: 0 0 8px;
   }
   .circuit-format p {
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
   .circuit-track {
     --track-columns: 20px 86px minmax(0, 1fr) 38px;
     --track-gap: 6px;
   }
   .circuit-track-body {
-    padding-inline: 11px;
+    padding-inline: 12px;
   }
   .circuit-track-scale {
-    margin-left: 118px;
+    margin-left: 120px;
     margin-right: 44px;
   }
 }
 @media (max-width: 460px) {
   .circuit-nav {
     min-height: 61px;
-    gap: 10px;
+    gap: 12px;
   }
   .circuit-nav-segment {
     display: none;
@@ -1059,7 +1045,7 @@
     font-size: clamp(3.68rem, 16vw, 5rem);
   }
   .circuit-cover-copy {
-    padding-bottom: 57px;
+    padding-bottom: 56px;
   }
   .circuit-cover-caption {
     right: 8px;

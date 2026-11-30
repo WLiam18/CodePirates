@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -559,15 +558,6 @@ export function PromptCircuit() {
         {!seat ? (
           <>
             <section className="circuit-cover" aria-labelledby="circuit-title">
-              <Image
-                src="/game/prompt-circuit.webp"
-                alt=""
-                fill
-                sizes="(max-width: 700px) 100vw, 1150px"
-                priority
-                unoptimized
-              />
-              <div className="circuit-cover-shade" />
               <div className="circuit-cover-copy">
                 <h1 id="circuit-title">
                   Prompt
