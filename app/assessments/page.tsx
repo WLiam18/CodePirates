@@ -83,6 +83,7 @@ export default function AssessmentLibrary() {
         <Logo />
         <nav aria-label="Library navigation">
           <Link href="/games">Game modes</Link>
+          <Link href="/labs">PromptProof Labs</Link>
           <Link href="/join">Candidate check-in</Link>
         </nav>
         <div className="studio-header-actions">

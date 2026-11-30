@@ -80,12 +80,13 @@ const questions = [
 export default function LandingPage() {
   return (
     <div className="public-site">
-      <header className="studio-header studio-width">
+      <header className="studio-header studio-home-header studio-width">
         <Logo />
         <nav aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#scorecard">Scoring</a>
           <Link href="/games">Game modes</Link>
+          <Link href="/labs">PromptProof Labs</Link>
           <Link href="/join">Candidate check-in</Link>
         </nav>
         <div className="studio-header-actions">
@@ -136,9 +137,10 @@ export default function LandingPage() {
                 <Check size={15} /> Explainable prompt scoring
               </span>
             </div>
-            <Link className="landing-games-mobile" href="/games">
-              Game modes <ArrowUpRight size={14} />
-            </Link>
+            <div className="landing-mobile-nav">
+              <Link href="/games">Game modes <ArrowUpRight size={14} /></Link>
+              <Link href="/labs">PromptProof Labs <ArrowUpRight size={14} /></Link>
+            </div>
           </div>
           <figure
             className="assessment-preview"
