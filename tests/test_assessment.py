@@ -48,6 +48,10 @@ class AssessmentTests(unittest.TestCase):
         record = self.client.get(self.sid, headers=self.headers).json()
         self.assertFalse(record["busy"])
         self.assertEqual(record["used"], 0)
+        self.assertNotIn("token_metrics", record)
+        self.assertNotIn("compaction", record)
+        quote = self.client.post(self.sid + "/estimate", headers=self.headers, json={"prompt": "Implement the retry scheduler"}).json()
+        self.assertEqual(set(quote["context"]), {"compact"})
 
     def test_adaptive_compaction_preserves_full_evidence(self):
         record = initial(TEMPLATES[0], "Integration")
@@ -102,6 +106,8 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(repaired.status_code, 200, repaired.text)
             turn = repaired.json()["turns"][-1]
             self.assertEqual(turn["stage"], "debug")
+            self.assertNotIn("context", turn)
+            self.assertEqual(turn["usage"], {"input": 420, "output": 80})
             self.assertEqual(turn["evidence"][0]["run_id"], injected["published_runs"][-1]["id"])
             self.assertEqual(repaired.json()["used"], 500)
             self.assertEqual(client.post(self.sid + "/prompt", headers=self.headers, json=payload).json()["used"], 500)
@@ -117,6 +123,9 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(sum(event["type"] == "Regression injected" for event in complete["events"]), 1)
         self.assertNotIn("debug_results", complete)
         auth = {"X-Workspace-Key": "local-integration-test"}
+        reviewer = client.get("/v1/evaluation/" + complete["id"], headers=auth).json()
+        self.assertIn("saved", reviewer["turns"][0]["context"])
+        self.assertEqual(reviewer["token_metrics"]["cache_hits"], 10)
         edited = client.put("/v1/evaluation/" + complete["id"] + "/rubric/contract", headers=auth,
                             json={"level": 1, "reason": "The evaluator observed partial evidence."}).json()
         self.assertEqual(edited["score"]["total"], 65)

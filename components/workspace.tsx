@@ -533,7 +533,6 @@ export function Workspace({
             used={session.used}
             budget={session.challenge.budget}
             turns={session.turns}
-            metrics={session.token_metrics}
             hint={estimate?.hint}
             estimate={estimate?.context.compact}
             canSend={estimate?.budget?.can_send}
@@ -578,26 +577,11 @@ export function Workspace({
                     <details className="receipt">
                       <summary>
                         <Zap size={13} />
-                        {format(t.usage.input + t.usage.output)} tokens ·{" "}
-                        {format(t.context.saved)} estimated saved
+                        {format(t.usage.input + t.usage.output)} tokens used
                       </summary>
                       <div>
-                        Full-history input: {format(t.context.full)} est.
-                        <br />
-                        Sent context: {format(t.context.compact)} est.
-                        <br />
-                        Provider: {format(t.usage.input)} in /{" "}
-                        {format(t.usage.output)} out
-                        <br />
-                        Cached input (included): {format(t.usage.cached)}
-                        <br />
-                        Older turns folded: {t.context.folded}
-                        {t.context.estimator && (
-                          <>
-                            <br />
-                            Estimator: {t.context.estimator}
-                          </>
-                        )}
+                        {format(t.usage.input)} input · {format(t.usage.output)}{" "}
+                        output
                       </div>
                     </details>
                   </div>

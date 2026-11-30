@@ -18,7 +18,7 @@ import {
 import {
   type Challenge,
   type Evidence,
-  type Session,
+  type ReviewedSession,
   type Summary,
   format,
   languageName,
@@ -440,7 +440,7 @@ export function Evaluate({
 }) {
   const query = driveId ? "?drive_id=" + encodeURIComponent(driveId) : "";
   const [records, setRecords] = useState(initial);
-  const [detail, setDetail] = useState<Session>();
+  const [detail, setDetail] = useState<ReviewedSession>();
   const [note, setNote] = useState("");
   const [editSaved, setEditSaved] = useState(false);
   const [error, setError] = useState("");
@@ -477,7 +477,9 @@ export function Evaluate({
   async function load(id: string) {
     setError("");
     try {
-      const data = await request<Session>("/evaluation/" + id, { workspace });
+      const data = await request<ReviewedSession>("/evaluation/" + id, {
+        workspace,
+      });
       setDetail(data);
       setNote(data.note || "");
       setEditSaved(false);
@@ -519,7 +521,7 @@ export function Evaluate({
     if (!detail || !adjustment) return;
     setError("");
     try {
-      const updated = await request<Session>(
+      const updated = await request<ReviewedSession>(
         "/evaluation/" + detail.id + "/rubric/" + adjustment.id,
         { workspace, method: "PUT", data: { level, reason } },
       );

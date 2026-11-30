@@ -42,22 +42,30 @@ def packed_challenge(record):
             "cases": [{key: case[key] for key in ("id", "name", "args", "expected")} for case in record["cases"] if not case["hidden"]],
             "hidden_count": sum(case["hidden"] for case in record["cases"])}
 
-def summary(record):
-    usage = grading.token_metrics(record)
-    return {"id": record["id"], "candidate": record["candidate"], "challenge": packed_challenge(record["challenge"]),
+def summary(record, evaluator=True):
+    result = {"id": record["id"], "candidate": record["candidate"], "challenge": packed_challenge(record["challenge"]),
             "stage": record["stage"], "deadline": record["deadline"], "started": record["started"], "synthetic": record["synthetic"],
-            "score": grading.score(record), "used": usage["total"], "saved": usage["estimated_saved"], "token_metrics": usage,
+            "score": grading.score(record), "used": grading.tokens(record),
             "turn_count": len(record["turns"])}
+    if evaluator:
+        usage = grading.token_metrics(record)
+        result.update(saved=usage["estimated_saved"], token_metrics=usage)
+    return result
 
 def view(record, evaluator=False):
-    fields = ("code", "adapter", "turns", "revisions", "published_runs", "events", "compaction")
-    result = {**summary(record), **{key: record[key] for key in fields},
+    fields = ("code", "adapter", "revisions", "published_runs", "events")
+    result = {**summary(record, evaluator=evaluator), **{key: record[key] for key in fields},
               "busy": bool(record["operation"] and record["operation"]["until"] > time.time()),
               "can_use_ai": bool(os.getenv("GROQ_API_KEY")), "model": intelligence.MODEL,
               "checkpoints": {name: record.get(name + "_revision") for name in ("build", "debug")},
               "build_counts": counts(record["build_results"]), "debug_counts": counts(record["debug_results"])}
     if evaluator:
-        result.update(build_results=record["build_results"], debug_results=record["debug_results"], note=record.get("note", ""))
+        result.update(turns=record["turns"], compaction=record["compaction"], build_results=record["build_results"],
+                      debug_results=record["debug_results"], note=record.get("note", ""))
+    else:
+        public_turn_fields = ("id", "at", "prompt", "message", "code", "model", "revision_id", "evidence", "stage")
+        result["turns"] = [{**{key: turn[key] for key in public_turn_fields if key in turn},
+                            "usage": {key: turn["usage"][key] for key in ("input", "output")}} for turn in record["turns"]]
     return result
 
 def counts(results):
@@ -332,8 +340,9 @@ def estimate(key: str, payload: Estimate, access: CandidateKey = None):
     if record["stage"] == "debug" and payload.adapter is not None:
         record["adapter"] = payload.adapter
     _, receipt, _ = intelligence.context(record, payload.prompt, selected_evidence(record, payload.evidence_id))
-    return {"context": receipt, "hint": intelligence.prompt_hint(record, payload.prompt),
-            "budget": intelligence.budget_quote(record, receipt, grading.tokens(record))}
+    quote = intelligence.budget_quote(record, receipt, grading.tokens(record))
+    return {"context": {"compact": receipt["compact"]}, "hint": intelligence.prompt_hint(record, payload.prompt),
+            "budget": {"can_send": quote["can_send"]}}
 
 @app.post("/v1/sessions/{key}/prompt")
 def prompt(key: str, payload: Prompt, access: CandidateKey = None, groq_key: GroqKey = None):

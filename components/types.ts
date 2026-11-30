@@ -71,10 +71,13 @@ export type Turn = {
   code: string;
   model: string;
   revision_id: string;
-  usage: { input: number; output: number; cached: number; reasoning?: number };
-  context: Context;
+  usage: { input: number; output: number };
   evidence: TestCase[];
   stage?: "build" | "debug";
+};
+type ReviewedTurn = Turn & {
+  context: Context;
+  usage: Turn["usage"] & { cached: number; reasoning?: number };
 };
 export type Revision = {
   id: string;
@@ -123,7 +126,7 @@ export type Summary = {
   turn_count: number;
   token_metrics?: TokenMetrics;
 };
-export type Session = Summary & {
+export type Session = Omit<Summary, "saved" | "token_metrics"> & {
   code: string;
   adapter: string;
   can_use_ai: boolean;
@@ -140,6 +143,8 @@ export type Session = Summary & {
   debug_results?: TestCase[];
   note?: string;
 };
+export type ReviewedSession = Omit<Session, "turns"> &
+  Pick<Summary, "saved" | "token_metrics"> & { turns: ReviewedTurn[] };
 export type Credentials = { id: string; access: string };
 export type Account = {
   id: string;
@@ -150,12 +155,9 @@ export type Account = {
   workspace: string;
 };
 export type Estimate = {
-  context: Context;
+  context: Pick<Context, "compact">;
   hint: string;
   budget?: {
-    remaining: number;
-    input_reserve: number;
-    completion_cap: number;
     can_send: boolean;
   };
 };

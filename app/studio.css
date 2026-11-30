@@ -1676,27 +1676,7 @@
   }
 }
 
-.token-breakdown {
-  margin-top: 9px;
-  border-top: 1px solid var(--rule);
-  padding-top: 7px;
-  display: grid;
-  gap: 3px;
-  font-size: 12px;
-}
-.token-breakdown div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.token-breakdown dt,
 .chat-context-label {
   color: var(--subtle);
-}
-.token-breakdown dd {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-.chat-context-label {
   padding-left: 4px;
 }

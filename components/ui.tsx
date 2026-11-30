@@ -13,7 +13,6 @@ import { useEffect, useRef, type ReactNode } from "react";
 import {
   type Challenge,
   type Score,
-  type TokenMetrics,
   type Turn,
   format,
   languageName,
@@ -318,7 +317,6 @@ export function TokenCard({
   used,
   budget,
   turns,
-  metrics,
   hint,
   estimate,
   canSend,
@@ -327,7 +325,6 @@ export function TokenCard({
   used: number;
   budget: number;
   turns: Turn[];
-  metrics?: TokenMetrics;
   hint?: string;
   estimate?: number;
   canSend?: boolean;
@@ -369,25 +366,9 @@ export function TokenCard({
         <i style={{ width: ratio + "%" }} />
       </div>
       <div className="token-caption">
-        <span>{format(used)} provider tokens used</span>
+        <span>{format(used)} tokens used</span>
         <span>{format(budget)} budget</span>
       </div>
-      {metrics && used > 0 && (
-        <dl className="token-breakdown">
-          <div>
-            <dt>Full-history usage (est.)</dt>
-            <dd>{format(metrics.estimated_full_history_total)}</dd>
-          </div>
-          <div>
-            <dt>Input avoided (est.)</dt>
-            <dd>{format(metrics.estimated_saved)}</dd>
-          </div>
-          <div>
-            <dt>Cached input (included)</dt>
-            <dd>{format(metrics.cache_hits)}</dd>
-          </div>
-        </dl>
-      )}
       {progress.length > 0 && (
         <div className="trend">
           <span>Usage trend</span>

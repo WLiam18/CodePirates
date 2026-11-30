@@ -149,8 +149,8 @@ export default function LandingPage() {
                 <Zap size={22} />
               </span>
               <div>
-                <b>1,242 input tokens avoided</b>
-                <span>Estimated vs. full conversation history</span>
+                <b>5,582 tokens remaining</b>
+                <span>Shared across build and debug</span>
               </div>
             </div>
             <figcaption>Prompt → test → debug</figcaption>
