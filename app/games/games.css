@@ -210,7 +210,7 @@
   background: var(--circuit-art-caption);
   border: 1px solid var(--circuit-frame);
   border-radius: 3px;
-  font: 0.65rem var(--circuit-body);
+  font: 0.75rem var(--circuit-body);
   color: var(--circuit-muted);
 }
 .circuit-cover-caption svg {

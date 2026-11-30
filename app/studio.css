@@ -2300,6 +2300,11 @@
   }
 }
 
+.landing-games-mobile { display: none; }
+@media (max-width: 860px) {
+  .landing-games-mobile { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--studio-ink); font-size: .9rem; }
+}
+
 /* Assessment library */
 .assessment-library main { max-width: 1060px; padding-bottom: 72px; }
 .library-intro { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 45px 0 34px; border-bottom: 1px solid #d9d8cf; }

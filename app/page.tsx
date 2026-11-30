@@ -136,6 +136,9 @@ export default function LandingPage() {
                 <Check size={15} /> Explainable prompt scoring
               </span>
             </div>
+            <Link className="landing-games-mobile" href="/games">
+              Game modes <ArrowUpRight size={14} />
+            </Link>
           </div>
           <figure
             className="assessment-preview"
