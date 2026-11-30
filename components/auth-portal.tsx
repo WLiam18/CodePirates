@@ -18,8 +18,7 @@ import { Logo } from "./identity";
 import { ErrorBox } from "./ui";
 import demo from "../api/demo_credentials.json";
 import {
-  request,
-  RequestError,
+  requestWhenReady,
   type Account,
   type Credentials,
   type Session,
@@ -76,7 +75,7 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      await request<Account>(signup ? "/account/signup" : "/account/login", {
+      await requestWhenReady<Account>(signup ? "/account/signup" : "/account/login", {
         method: "POST",
         data: {
           email: fields.get("email"),
@@ -102,25 +101,10 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await request<Account>("/account/login", {
-            method: "POST",
-            data: { email, password: demo.password },
-          });
-          break;
-        } catch (failure) {
-          if (
-            !(failure instanceof RequestError) ||
-            !failure.retryAfter ||
-            attempt >= 8
-          )
-            throw failure;
-          await new Promise((resolve) =>
-            window.setTimeout(resolve, failure.retryAfter * 1000),
-          );
-        }
-      }
+      await requestWhenReady<Account>("/account/login", {
+        method: "POST",
+        data: { email, password: demo.password },
+      });
       router.replace("/workspace");
     } catch (failure) {
       setError((failure as Error).message);
@@ -133,7 +117,7 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      const info = await request<CheckIn>("/check-in", {
+      const info = await requestWhenReady<CheckIn>("/check-in", {
         method: "POST",
         data: { code: inviteCode },
       });
@@ -150,7 +134,7 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      const result = await request<{ access: string; session: Session }>(
+      const result = await requestWhenReady<{ access: string; session: Session }>(
         "/check-in/begin",
         {
           method: "POST",
@@ -274,7 +258,7 @@ export function AuthPortal({
               ) : null}
               <p className="portal-switch">
                 Want to try ProofLoop?{" "}
-                <Link href="/practice">Open practice</Link>
+                <Link href="/assessments">Open practice</Link>
               </p>
             </>
           ) : (

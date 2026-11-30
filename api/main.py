@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import accounts, drives, grading, intelligence, runner, store
+from . import accounts, drives, grading, intelligence, races, runner, store
 from .catalog import COMMON_RUBRIC
 
 def identifier():
@@ -233,6 +233,7 @@ async def lifespan(app):
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
 app.include_router(accounts.router)
 app.include_router(drives.router)
+app.include_router(races.router)
 
 @app.middleware("http")
 async def verify_proxy(request: Request, call_next):
@@ -240,7 +241,9 @@ async def verify_proxy(request: Request, call_next):
     incoming = request.headers.get("X-ProofLoop-Proxy", "")
     if token and not hmac.compare_digest(token, incoming):
         return Response(status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["X-ProofLoop-API"] = "1"
+    return response
 
 CandidateKey = Annotated[str | None, Header(alias="X-Session-Key")]
 AdminKey = Annotated[str | None, Header(alias="X-Workspace-Key")]
@@ -401,7 +404,7 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
         message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, quote["completion_cap"])
     except intelligence.AIError as error:
         clear(record)
-        raise HTTPException(502, str(error)) from error
+        raise HTTPException(error.status, str(error), headers=error.headers) from error
     if record["stage"] == "debug" and len(code) > 4000:
         message, code = "The proposed adapter exceeded the file limit. Ask for a smaller repair.", ""
     turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,

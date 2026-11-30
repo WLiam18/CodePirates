@@ -148,7 +148,10 @@ def prompt_hint(record, prompt):
     return "Attach a failed test to send its input, expected result, and actual result with your request."
 
 class AIError(Exception):
-    pass
+    def __init__(self, message, status=502, headers=None):
+        super().__init__(message)
+        self.status = status
+        self.headers = headers
 
 def generate(messages, key, maximum):
     if not key:
@@ -160,7 +163,9 @@ def generate(messages, key, maximum):
                   "response_format": {"type": "json_object"},
                   **({"reasoning_effort": "low", "include_reasoning": False} if MODEL.startswith("openai/gpt-oss") else {})})
         if response.status_code == 429:
-            raise AIError("Groq rate limit reached. Wait a moment before sending another request.")
+            delay = response.headers.get("Retry-After", "")
+            headers = {"Retry-After": delay} if re.fullmatch(r"[0-9]{1,7}", delay) else None
+            raise AIError("Groq rate limit reached. Wait a moment before sending another request.", 429, headers)
         if response.status_code in (401, 403):
             raise AIError("Groq rejected the API key or model access. Check Provider settings.")
         response.raise_for_status()
@@ -180,6 +185,8 @@ def generate(messages, key, maximum):
             message = "The provider returned an incomplete proposal. Try a shorter request or ask for a smaller change."
             code = ""
         return message, code, receipt
+    except httpx.TimeoutException as error:
+        raise AIError("Groq timed out. Your prompt is saved in the composer so you can retry.", 504) from error
     except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
         logging.getLogger(__name__).warning("Groq request failed (%s)", type(error).__name__)
         raise AIError("Groq did not complete the request. Try again shortly.") from error

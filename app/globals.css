@@ -1296,3 +1296,7 @@ tr:hover td {
     transition: none !important;
   }
 }
+
+.composer .composer-status { margin: 2px 0 8px; font-size: .78rem; color: var(--muted); }
+.composer .composer-error { color: #992f38; }
+.composer .composer-error button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }

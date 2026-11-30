@@ -34,6 +34,7 @@ async function forward(
     "x-workspace-key",
     "x-session-key",
     "x-groq-key",
+    "x-race-token",
     "cookie",
   ]) {
     const value = request.headers.get(key);
@@ -55,11 +56,14 @@ async function forward(
       headers,
       cache: "no-store",
       redirect: "error",
+      signal: request.signal,
       body: request.method === "GET" ? undefined : await request.arrayBuffer(),
     });
     if (
       host.token &&
-      (response.status === 502 ||
+      !response.headers.has("x-proofloop-api") &&
+      (response.status === 410 ||
+        response.status === 502 ||
         response.status === 503 ||
         response.status === 504)
     ) {
@@ -70,7 +74,7 @@ async function forward(
       );
     }
     const resultHeaders = new Headers({ "Cache-Control": "no-store" });
-    for (const key of ["content-type", "content-disposition"]) {
+    for (const key of ["content-type", "content-disposition", "cache-control", "retry-after", "x-accel-buffering"]) {
       const value = response.headers.get(key);
       if (value) resultHeaders.set(key, value);
     }

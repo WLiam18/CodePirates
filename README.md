@@ -56,6 +56,12 @@ Use **Placement drives** when hiring teams want to run a scheduled batch:
 3. Check submission against all tests. A full pass freezes the build revision and injects the configured regression into the editable postprocessor. The debug suite includes regression and ordinary behavior checks.
 4. Attach the reproduced public failure to a debug prompt, describe the mismatch, inspect the proposed adapter repair, and resubmit. The passing solution is frozen during debugging. The evaluator can inspect both checkpoints, prompt evidence, adjustment history, test results, and token receipts.
 
+### Prompt Circuit
+
+Open **Game modes** at `/games`, host a room, and share the six-character code or invite link with up to five other racers. The server starts the same 150-second round for everyone. Each racer gets three prompts. Groq receives the player's instructions and the runner checks the generated Python against six checkpoints. The race needs a server-side `GROQ_API_KEY` and the same isolated runner as assessments.
+
+The race awards 60 points for six specific requirements stated in the prompt and 40 points for passing the checkpoints. Each racer's best attempt counts, with ties resolved by submission time. Live standings show scores and race status. A player's prompts, code, and detailed feedback stay in their own attempt reports.
+
 ### Scoring and token accounting
 
 Laya runs the `convaiinnovations/laya` decision checkpoint locally. A final evaluation submits the initial build prompt and a distinct follow-up selected from build or debug. Evidence records cite the evaluated prompt and its attached public run and revision. Unavailable, low-confidence, abstaining, or conflicting decisions get a provisional rule-based score and an evaluator review flag. Reviewers can compare the model suggestion with the provisional points. The confidence threshold is an operational review rule. Evaluator adjustments retain the original points. Prompt Quality is worth 40, Prompt Improvement 10, Build Tests 30, and Debug Tests 20. Test components use weighted pass fractions.

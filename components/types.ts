@@ -215,12 +215,14 @@ export async function request<T>(
     access?: string;
     workspace?: string;
     groq?: string;
+    race?: string;
   },
 ) {
   const headers = new Headers();
   if (options?.access) headers.set("X-Session-Key", options.access);
   if (options?.workspace) headers.set("X-Workspace-Key", options.workspace);
   if (options?.groq) headers.set("X-Groq-Key", options.groq);
+  if (options?.race) headers.set("X-Race-Token", options.race);
   const multipart = options?.data instanceof FormData;
   if (options?.data !== undefined && !multipart)
     headers.set("Content-Type", "application/json");
@@ -244,11 +246,26 @@ export async function request<T>(
         : Array.isArray(detail)
           ? detail.map((item) => item.msg).join(". ")
           : "The request could not be completed.",
-      response.status === 503
+      response.status === 503 || response.status === 429
         ? Number(response.headers.get("Retry-After") || 0)
         : 0,
       response.status,
     );
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export async function requestWhenReady<T>(
+  path: string,
+  options?: Parameters<typeof request>[1],
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request<T>(path, options);
+    } catch (error) {
+      if (!(error instanceof RequestError) || error.status !== 503 || !error.retryAfter || attempt >= 8)
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, error.retryAfter * 1000));
+    }
+  }
 }

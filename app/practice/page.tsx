@@ -66,6 +66,7 @@ export default function Page() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [drive, setDrive] = useState(false);
   const [accountSession, setAccountSession] = useState(false);
+  const [libraryAttempt, setLibraryAttempt] = useState(false);
   const [legacy, setLegacy] = useState(false);
 
   function refresh() {
@@ -80,14 +81,17 @@ export default function Page() {
     const params = new URLSearchParams(location.search);
     const slug = params.get("challenge");
     const fromAccount = params.get("account") === "1";
-    const invited = params.get("drive") === "1" || fromAccount;
+    const fromDrive = params.get("drive") === "1";
+    const fromLibrary = params.get("attempt") === "1";
+    const invited = fromDrive || fromAccount || fromLibrary;
     const storageKey = fromAccount
       ? "proofloop-account-session"
-      : invited
+      : fromDrive
         ? "proofloop-drive-session"
         : "proofloop-session";
     setDrive(invited);
     setAccountSession(fromAccount);
+    setLibraryAttempt(fromLibrary);
     setLegacy(params.get("mode") === "legacy");
     let retry: ReturnType<typeof setTimeout> | undefined;
     let resumeRetry: ReturnType<typeof setTimeout> | undefined;
@@ -281,6 +285,11 @@ export default function Page() {
               My assessments
             </Link>
           )}
+          {libraryAttempt && (
+            <Link className="session-back-link" href="/assessments">
+              Assessment library
+            </Link>
+          )}
           <span className="service-state" role="status">
             {online ? "API online" : loadFailed ? "API offline" : "Connecting"}
           </span>
@@ -332,10 +341,10 @@ export default function Page() {
                     : "Assessment workspace"}
                 </h1>
                 {!loading && (
-                  <Link href={accountSession ? "/workspace" : "/join"}>
+                  <Link href={accountSession ? "/workspace" : libraryAttempt ? "/assessments" : "/join"}>
                     {accountSession
                       ? "Return to my assessments"
-                      : "Return to candidate check-in"}
+                      : libraryAttempt ? "Return to assessment library" : "Return to candidate check-in"}
                   </Link>
                 )}
               </div>

@@ -85,7 +85,7 @@ export default function LandingPage() {
         <nav aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#scorecard">Scoring</a>
-          <a href="#faq">FAQ</a>
+          <Link href="/games">Game modes</Link>
           <Link href="/join">Candidate check-in</Link>
         </nav>
         <div className="studio-header-actions">
@@ -121,7 +121,7 @@ export default function LandingPage() {
               a bug under a real token budget.
             </p>
             <div className="landing-actions">
-              <Link className="studio-btn accent" href="/practice">
+              <Link className="studio-btn accent" href="/assessments">
                 Try an assessment <ArrowRight size={19} />
               </Link>
               <Link className="studio-btn quiet" href="/sign-up">

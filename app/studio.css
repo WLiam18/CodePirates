@@ -2299,3 +2299,41 @@
     margin-top: 3px;
   }
 }
+
+/* Assessment library */
+.assessment-library main { max-width: 1060px; padding-bottom: 72px; }
+.library-intro { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 45px 0 34px; border-bottom: 1px solid #d9d8cf; }
+.library-back { font-size: .84rem; color: #55564d; text-decoration: none; }
+.library-intro h1 { font: 600 clamp(2.75rem, 7vw, 5.3rem)/.98 "Familjen Grotesk", sans-serif; letter-spacing: -.065em; margin: 20px 0 16px; }
+.library-intro p { color: #55564d; font-size: 1.08rem; line-height: 1.56; max-width: 33rem; margin: 0; }
+.library-intro img { width: min(22vw, 200px); height: auto; object-fit: contain; mix-blend-mode: multiply; }
+.library-list { margin-top: 34px; }
+.library-list > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.library-list h2 { font: 600 1.55rem/1.05 "Familjen Grotesk", sans-serif; letter-spacing: -.035em; margin: 0; }
+.library-list header a, .library-race a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; font-size: .9rem; }
+.library-list header a:hover, .library-race a:hover { text-decoration: underline; }
+.library-challenge { background: #fffef8; border: 1px solid #d9d8cf; border-radius: 13px; margin: 0 0 11px; overflow: hidden; }
+.library-challenge-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; padding: 20px; align-items: start; }
+.library-challenge-icon, .library-race > span { display: grid; place-items: center; width: 43px; height: 43px; border: 1px solid #d6d8b8; border-radius: 9px; background: #edf2d6; }
+.library-challenge h3 { margin: 0 0 6px; font: 600 1.28rem/1.1 "Familjen Grotesk", sans-serif; }
+.library-challenge p, .library-race p { margin: 0; color: #575951; line-height: 1.5; }
+.library-facts { display: flex; flex-wrap: wrap; gap: 8px 15px; margin-top: 14px; color: #50534a; }
+.library-facts span { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; }
+.library-start { background: #f3f3e9; padding: 16px 20px; border-top: 1px solid #d9d8cf; }
+.library-start label, .library-start small { display: block; margin-bottom: 6px; }
+.library-start > div { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+.library-start input { min-width: 170px; max-width: 100%; border: 1px solid #b5b7a8; border-radius: 6px; background: #fffef8; padding: 8px; }
+.library-start small { color: #55564d; }
+.library-cancel, .library-message button { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+.library-start p[role="alert"] { color: #932f35; margin-top: 8px; }
+.library-race { display: flex; align-items: center; gap: 12px; padding: 14px 0; margin-top: 24px; border-top: 1px solid #d9d8cf; }
+.library-race a { margin-left: auto; }
+.library-race p { font-size: .9rem; }
+@media (max-width: 660px) {
+  .library-intro { padding: 26px 0; }
+  .library-intro img { display: none; }
+  .library-challenge-main { grid-template-columns: auto minmax(0, 1fr); padding: 14px; }
+  .library-challenge-main > button { grid-column: 2; justify-self: start; }
+  .library-race { flex-wrap: wrap; }
+  .library-race a { margin-left: 55px; }
+}

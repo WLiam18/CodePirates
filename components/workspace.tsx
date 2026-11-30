@@ -157,6 +157,7 @@ export function Workspace({
   const [busy, setBusy] = useState("");
   const [saved, setSaved] = useState("Saved");
   const [error, setError] = useState("");
+  const [promptError, setPromptError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const queue = useRef(Promise.resolve());
@@ -306,6 +307,7 @@ export function Workspace({
   async function act(label: string, path: string, data?: unknown) {
     if (busy || session.busy) return;
     setError("");
+    if (path === "/prompt") setPromptError("");
     setBusy(label);
     try {
       await queue.current;
@@ -329,7 +331,9 @@ export function Workspace({
       }
       if (path.startsWith("/apply")) setProposal(undefined);
     } catch (failure) {
-      setError((failure as Error).message);
+      const message = (failure as Error).message;
+      if (path === "/prompt") setPromptError(message);
+      else setError(message);
     } finally {
       setBusy("");
     }
@@ -666,6 +670,17 @@ export function Workspace({
             </div>
             {active ? (
               <div className="composer">
+                {busy === "Generating proposal…" && (
+                  <p className="composer-status" role="status">Generating proposal…</p>
+                )}
+                {promptError && (
+                  <p className="composer-status composer-error" role="alert">
+                    {promptError}{" "}
+                    {promptError.includes("Provider settings") && (
+                      <button type="button" onClick={provider}>Open provider settings</button>
+                    )}
+                  </p>
+                )}
                 {attached && (
                   <button
                     className="attachment"

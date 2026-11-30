@@ -166,7 +166,7 @@ export default function WorkspacePage() {
               <ArrowUpRight size={13} />
             </Link>
           ) : (
-            <Link href="/practice">
+            <Link href="/assessments">
               <CodeXml size={17} /> Try an assessment <ArrowUpRight size={13} />
             </Link>
           )}
