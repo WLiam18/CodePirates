@@ -19,14 +19,14 @@ def startup():
     marker = SQLITE_PATH.with_suffix(".postgres-active")
     if marker.exists() and not DATABASE_URL:
         raise RuntimeError("Keep DATABASE_URL configured after importing the existing workspace data.")
-    if not migrating:
+    alternatives = os.getenv("PROOFLOOP_DATABASE_FALLBACKS", "").splitlines()
+    if not DATABASE_URL or (not migrating and not alternatives):
         initialize()
         return
 
     from psycopg import OperationalError
     from urllib.parse import urlsplit
 
-    alternatives = os.getenv("PROOFLOOP_DATABASE_FALLBACKS", "").splitlines()
     DATABASE_STARTUP.clear()
     last_error = None
     for candidate in (DATABASE_URL, *filter(None, alternatives)):
@@ -42,11 +42,12 @@ def startup():
             last_error = error
             continue
         initialize()
-        marker.touch()
+        if migrating:
+            marker.touch()
         DATABASE_STARTUP.append({"host": urlsplit(candidate).hostname, "result": "connected"})
         return
-    if marker.exists():
-        raise RuntimeError("Postgres is unavailable after the workspace migration.") from last_error
+    if marker.exists() or not migrating:
+        raise RuntimeError("The configured Postgres endpoints are unavailable.") from last_error
     # A failed first connection must leave the existing workspace usable.
     logging.getLogger(__name__).warning("Postgres cutover unavailable. Keeping the existing SQLite database.")
     DATABASE_URL = ""

@@ -117,12 +117,11 @@ export function progressFor(room: RaceRoom, driver: Driver, elapsed: number) {
   const elapsedOnCourse = Math.max(0, elapsed);
   if (room.schedule) {
     const launch = 0.06 * Math.min(1, elapsedOnCourse / room.schedule[0][0]);
+    const maxReading = Math.log1p(room.timing.window / 4);
     const checkpoints = room.schedule.reduce(
       (distance, [opens, closes], index) => {
-        const approach = Math.min(
-          1,
-          Math.max(0, (Math.min(elapsedOnCourse, closes) - opens) / 8),
-        );
+        const reading = Math.max(0, Math.min(elapsedOnCourse, closes) - opens);
+        const approach = Math.log1p(reading / 4) / maxReading;
         const boost = Math.min(1, Math.max(0, (elapsedOnCourse - closes) / 4));
         const blend = boost * boost * (3 - 2 * boost);
         return (
