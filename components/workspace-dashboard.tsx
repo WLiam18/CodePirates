@@ -84,12 +84,17 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
   const administrator = user.role === "admin";
 
   useEffect(() => {
-    if (!query.has("view") && location.hash === "#profile") {
+    function openLegacyProfile() {
+      if (location.hash !== "#profile") return;
       const next = new URLSearchParams(location.search);
       next.set("view", "profile");
+      next.delete("drive");
       history.replaceState(null, "", "/workspace?" + next);
     }
-  }, [query]);
+    openLegacyProfile();
+    window.addEventListener("hashchange", openLegacyProfile);
+    return () => window.removeEventListener("hashchange", openLegacyProfile);
+  }, []);
 
   function show(tab: WorkspaceTab, drive?: string) {
     history.pushState(null, "", workspacePath(tab, drive));

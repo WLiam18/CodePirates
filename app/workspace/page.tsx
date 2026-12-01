@@ -24,7 +24,12 @@ async function readAccount(token: string): Promise<Account | null | undefined> {
       host.baseUrl.replace(/\/$/, "") + "/v1/account",
       { headers, cache: "no-store", signal: AbortSignal.timeout(6000) },
     );
-    if (response.status === 401) return null;
+    if (
+      response.status === 401 &&
+      (!host.token || response.headers.has("x-proofloop-api"))
+    ) {
+      return null;
+    }
     if (response.ok) return (await response.json()) as Account;
   } catch {
     // A temporary backend failure keeps the authenticated content gated.
