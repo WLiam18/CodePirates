@@ -230,6 +230,7 @@ class Adjustment(BaseModel):
 @contextlib.asynccontextmanager
 async def lifespan(app):
     await asyncio.to_thread(store.startup)
+    await asyncio.to_thread(store.open_pool)
     app.state.race_updates = RaceUpdates()
     race_relay = asyncio.create_task(app.state.race_updates.relay(store.DATABASE_URL))
     mail_worker = asyncio.create_task(notifications.worker()) if notifications.mail_mode() != "disabled" else None
@@ -240,6 +241,7 @@ async def lifespan(app):
         for task in workers:
             task.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+        await asyncio.to_thread(store.close_pool)
 
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
 app.include_router(accounts.router)

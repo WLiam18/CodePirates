@@ -10,6 +10,7 @@ from .catalog import TEMPLATES
 DATABASE_URL = os.getenv("DATABASE_URL") or ""
 SQLITE_PATH = Path(os.getenv("SQLITE_PATH", "data/proofloop.sqlite3"))
 DATABASE_STARTUP = []
+_pool = None
 
 
 def startup():
@@ -51,9 +52,40 @@ def startup():
     DATABASE_URL = ""
     initialize()
 
+
+def open_pool():
+    global _pool
+    if not DATABASE_URL:
+        return
+    from psycopg_pool import ConnectionPool
+
+    pool = ConnectionPool(
+        DATABASE_URL, open=False, min_size=2, max_size=8, timeout=4,
+        kwargs={"connect_timeout": 5, "prepare_threshold": None},
+        check=ConnectionPool.check_connection,
+    )
+    try:
+        pool.open(wait=True, timeout=12)
+    except BaseException:
+        pool.close()
+        raise
+    _pool = pool
+
+
+def close_pool():
+    global _pool
+    if _pool is not None:
+        pool, _pool = _pool, None
+        pool.close()
+
+
 @contextmanager
 def db():
     if DATABASE_URL:
+        if _pool is not None:
+            with _pool.connection() as connection:
+                yield connection
+            return
         import psycopg
         with psycopg.connect(DATABASE_URL) as connection:
             yield connection
