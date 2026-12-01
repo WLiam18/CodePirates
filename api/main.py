@@ -12,6 +12,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import accounts, drives, google_login, grading, intelligence, notifications, races, runner, store
+from .race_updates import RaceUpdates
 from .catalog import COMMON_RUBRIC
 
 def identifier():
@@ -229,14 +230,16 @@ class Adjustment(BaseModel):
 @contextlib.asynccontextmanager
 async def lifespan(app):
     await asyncio.to_thread(store.startup)
+    app.state.race_updates = RaceUpdates()
+    race_relay = asyncio.create_task(app.state.race_updates.relay(store.DATABASE_URL))
     mail_worker = asyncio.create_task(notifications.worker()) if notifications.mail_mode() != "disabled" else None
     try:
         yield
     finally:
-        if mail_worker:
-            mail_worker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await mail_worker
+        workers = [task for task in (race_relay, mail_worker) if task is not None]
+        for task in workers:
+            task.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
 
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
 app.include_router(accounts.router)

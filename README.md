@@ -64,6 +64,10 @@ The 3D cars drive two laps around Solstice Circuit. At each of five gates, choos
 
 The host picks Easy, Medium, or Hard. Each race draws one question per skill from that level's 15-question bank and prioritizes questions neither driver has seen recently. Once a skill's bank has been seen, its oldest question returns. **Recent races** in the garage opens scores and feedback from this browser, including finished races whose room links have expired.
 
+Each gate has a scenario and a short decision criterion. Easy, Medium, and Hard allow up to 25, 35, and 50 seconds per gate respectively. When both drivers lock a choice, the server reveals the feedback and advances the race early. Answer speed does not affect points.
+
+The race feed pushes committed room changes over server-sent events. For a deployment with multiple API processes, use a session-mode or direct PostgreSQL connection so the LISTEN relay can fan out changes across processes. Clients that reconnect with their saved seat receive the latest room snapshot and recalibrate their clocks.
+
 The original glTF assets and garage renders can be regenerated with `blender -b -t 4 -P scripts/circuit_assets.py`.
 
 ### Scoring and token accounting

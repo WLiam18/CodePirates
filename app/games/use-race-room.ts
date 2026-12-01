@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { requestWhenReady } from "../../components/types";
+import { request, requestWhenReady } from "../../components/types";
 import type {
   CarId,
   Difficulty,
@@ -64,7 +64,7 @@ export function useRaceRoom() {
   const [connected, setConnected] = useState(false);
   const current = useRef<RaceRoom>(null);
   const selectedCode = useRef<string | undefined>(undefined);
-  const clock = useRef({ server: 0, received: 0 });
+  const clock = useRef<number | null>(null);
   const actionLock = useRef(false);
 
   const receive = useCallback((next: RaceRoom) => {
@@ -72,17 +72,19 @@ export function useRaceRoom() {
     const previous = current.current;
     if (
       previous?.code === next.code &&
-      (next.sequence < previous.sequence || next.now < previous.now)
+      (next.sequence < previous.sequence ||
+        (next.sequence === previous.sequence && next.now <= previous.now))
     )
       return;
     current.current = next;
-    clock.current = { server: next.now, received: performance.now() };
+    clock.current ??= next.now - performance.now() / 1000;
     setRoom(next);
   }, []);
 
   const selectSeat = useCallback((next?: Seat) => {
     selectedCode.current = next?.code;
     current.current = null;
+    clock.current = null;
     setRoom(undefined);
     setSeat(next);
     setConnected(false);
@@ -114,6 +116,34 @@ export function useRaceRoom() {
     let retry: number;
     let failures = 0;
 
+    async function syncClock(attempt: AbortSignal) {
+      // The shortest round trip is the least affected by cold starts, queueing,
+      // and retransmits. Anchor it to the monotonic client clock.
+      let roundTrip = Infinity;
+      for (let sample = 0; sample < 3 && !attempt.aborted; sample++) {
+        try {
+          const began = performance.now();
+          const response = await fetch("/api/v1/races/time", {
+            cache: "no-store",
+            signal: attempt,
+          });
+          if (!response.ok) return;
+          const { now } = (await response.json()) as { now: number };
+          const ended = performance.now();
+          if (
+            !attempt.aborted &&
+            Number.isFinite(now) &&
+            ended - began < roundTrip
+          ) {
+            roundTrip = ended - began;
+            clock.current = now - (began + ended) / 2000;
+          }
+        } catch {
+          return;
+        }
+      }
+    }
+
     async function invalid(response: Response) {
       const payload = await response.json().catch(() => ({}));
       if (signal.aborted) return;
@@ -127,36 +157,51 @@ export function useRaceRoom() {
 
     async function connect() {
       if (signal.aborted) return;
+      const stream = new AbortController();
+      const abortStream = () => stream.abort();
+      signal.addEventListener("abort", abortStream, { once: true });
+      let lastByte = performance.now();
+      const watchdog = window.setInterval(() => {
+        if (performance.now() - lastByte > 15_000) abortStream();
+      }, 2500);
       try {
         const response = await fetch(path + "/events", {
           headers: { ...headers, Accept: "text/event-stream" },
           cache: "no-store",
-          signal,
+          signal: stream.signal,
         });
         if ([401, 403, 404, 410].includes(response.status))
           return await invalid(response);
         if (!response.ok || !response.body)
           throw new Error("Stream unavailable");
+        void syncClock(stream.signal);
         const reader = response.body
           .pipeThrough(new TextDecoderStream())
           .getReader();
         let buffer = "";
-        while (!signal.aborted) {
+        let receivedSnapshot = false;
+        while (!stream.signal.aborted) {
           const { done, value } = await reader.read();
           if (done) break;
+          lastByte = performance.now();
           buffer += value;
           let boundary = buffer.indexOf("\n\n");
           while (boundary >= 0) {
             const line = buffer.slice(0, boundary);
             buffer = buffer.slice(boundary + 2);
-            if (line.startsWith("data: ") && !signal.aborted) {
-              receive(JSON.parse(line.slice(6)) as RaceRoom);
+            if (line.startsWith("data: ") && !stream.signal.aborted) {
+              const snapshot = JSON.parse(line.slice(6)) as RaceRoom;
+              receive(snapshot);
+              if (snapshot.state === "results") return;
+              receivedSnapshot = true;
               failures = 0;
               setConnected(true);
             }
             boundary = buffer.indexOf("\n\n");
           }
         }
+        if (!receivedSnapshot)
+          throw new Error("Stream ended before a snapshot");
       } catch {
         if (signal.aborted) return;
         failures += 1;
@@ -165,7 +210,7 @@ export function useRaceRoom() {
           const response = await fetch(path, {
             headers,
             cache: "no-store",
-            signal,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
           });
           if ([401, 403, 404, 410].includes(response.status))
             return await invalid(response);
@@ -174,12 +219,18 @@ export function useRaceRoom() {
         } catch {
           // The next connection also tries the snapshot if the stream remains unavailable.
         }
+      } finally {
+        signal.removeEventListener("abort", abortStream);
+        window.clearInterval(watchdog);
+        abortStream();
       }
-      if (!signal.aborted)
+      if (!signal.aborted) {
+        setConnected(false);
         retry = window.setTimeout(
           connect,
-          failures ? Math.min(4500, failures * 650) : 200,
+          failures ? Math.min(2500, 250 * 2 ** (failures - 1)) : 0,
         );
+      }
     }
     void connect();
     return () => {
@@ -254,17 +305,24 @@ export function useRaceRoom() {
     setBusy(action);
     setError("");
     try {
-      const next = await requestWhenReady<RaceRoom>(
+      const next = await request<RaceRoom>(
         "/races/" + seat.code + "/" + action,
         {
           method: "POST",
           race: seat.token,
           data,
+          signal: AbortSignal.timeout(6000),
         },
       );
       receive(next);
     } catch (failure) {
-      setError((failure as Error).message);
+      if (selectedCode.current === seat.code) {
+        setError(
+          (failure as Error).name === "TimeoutError"
+            ? "The server took too long to confirm. Try again if the gate is still open."
+            : (failure as Error).message,
+        );
+      }
     } finally {
       setBusy("");
       actionLock.current = false;
@@ -279,8 +337,7 @@ export function useRaceRoom() {
   }
 
   const serverTime = useCallback(
-    (now = performance.now()) =>
-      clock.current.server + (now - clock.current.received) / 1000,
+    (now = performance.now()) => (clock.current ?? 0) + now / 1000,
     [],
   );
 

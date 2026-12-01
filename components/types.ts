@@ -219,6 +219,7 @@ export async function request<T>(
     workspace?: string;
     groq?: string;
     race?: string;
+    signal?: AbortSignal;
   },
 ) {
   const headers = new Headers();
@@ -232,6 +233,7 @@ export async function request<T>(
   const response = await fetch("/api/v1" + path, {
     method: options?.method,
     headers,
+    signal: options?.signal,
     body:
       options?.data === undefined
         ? undefined

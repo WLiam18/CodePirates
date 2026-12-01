@@ -10,15 +10,15 @@ export type CarId = (typeof cars)[number]["id"];
 export const difficulties = {
   easy: {
     label: "Easy",
-    description: "Practice the fundamentals with clear choices.",
+    description: "Practice with familiar examples. Up to 25 seconds per gate.",
   },
   medium: {
     label: "Medium",
-    description: "Spot the missing detail in plausible prompts.",
+    description: "Spot the missing detail. Up to 35 seconds per gate.",
   },
   hard: {
     label: "Hard",
-    description: "Compare close calls in context, scope, and verification.",
+    description: "Work through real debugging and design trade-offs. Up to 50 seconds per gate.",
   },
 } as const;
 export type Difficulty = keyof typeof difficulties;
@@ -38,6 +38,8 @@ export type PromptGate = {
   index: number;
   skill: string;
   task: string;
+  brief?: string;
+  opens?: number;
   closes: number;
   choices: string[];
 };
@@ -71,6 +73,7 @@ export type RaceRoom = {
   timing: RaceTiming;
   gate_count: number;
   last_close: number;
+  schedule?: [opens: number, closes: number][] | null;
   gate: PromptGate | null;
   winners: string[];
   you: { id: string; locked_choice: number | null; receipts: Receipt[] };
@@ -112,6 +115,31 @@ export function carInfo(id: CarId) {
 
 export function progressFor(room: RaceRoom, driver: Driver, elapsed: number) {
   const elapsedOnCourse = Math.max(0, elapsed);
+  if (room.schedule) {
+    const launch = 0.06 * Math.min(1, elapsedOnCourse / room.schedule[0][0]);
+    const checkpoints = room.schedule.reduce(
+      (distance, [opens, closes], index) => {
+        const approach = Math.min(
+          1,
+          Math.max(0, (Math.min(elapsedOnCourse, closes) - opens) / 8),
+        );
+        const boost = Math.min(1, Math.max(0, (elapsedOnCourse - closes) / 4));
+        const blend = boost * boost * (3 - 2 * boost);
+        return (
+          distance +
+          0.022 * approach +
+          (0.122 + (driver.boosts[index] ?? 0) * 0.0011) * blend
+        );
+      },
+      0,
+    );
+    return Math.min(
+      1,
+      launch +
+        checkpoints +
+        Math.max(0, elapsedOnCourse - room.last_close - 4) * 0.05,
+    );
+  }
   const base =
     (0.81 * Math.min(elapsedOnCourse, room.last_close)) / room.last_close +
     Math.max(0, elapsedOnCourse - room.last_close) / 75;

@@ -6,12 +6,13 @@ import time
 import uuid
 from typing import Annotated, Literal
 
+from anyio import from_thread
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import accounts, store
-from .circuit_bank import BANK, SKILLS
+from .circuit_bank import BANK, SKILLS, BRIEFS
 from .circuit_questions import QUESTIONS, TUTORIAL
 
 router = APIRouter(prefix="/v1/races")
@@ -23,7 +24,11 @@ ROOM_SECONDS = 7200
 RULESET = 2
 GATES = len(SKILLS)
 TIMING = {"first": 5, "interval": 20, "window": 17, "duration": 119}
-LAST_CLOSE = TIMING["first"] + (GATES - 1) * TIMING["interval"] + TIMING["window"]
+WINDOWS = {"easy": 25, "medium": 35, "hard": 50}
+FIRST_GATE = 3
+GATE_BREAK = 4
+FINISH_STRETCH = 12
+HEARTBEAT = 6
 
 
 class SavedSeat(BaseModel):
@@ -81,9 +86,8 @@ def participant(room, token):
     return player
 
 
-def load_room(code):
-    with store.db() as conn:
-        row = conn.execute(store.sql("SELECT data, revision FROM race_rooms WHERE code = ?"), (code.upper(),)).fetchone()
+def read_room(conn, code):
+    row = conn.execute(store.sql("SELECT data, revision FROM race_rooms WHERE code = ?"), (code.upper(),)).fetchone()
     if not row:
         raise HTTPException(404, "Room not found. Check your race code.")
     room = json.loads(row[0])
@@ -94,19 +98,30 @@ def load_room(code):
     return room, row[1]
 
 
-def mutate(code, edit):
-    for _ in range(12):
-        room, revision = load_room(code)
-        player, changed = edit(room)
-        if not changed:
-            return room, revision, player
-        with store.db() as conn:
+def load_room(code):
+    with store.db() as conn:
+        return read_room(conn, code)
+
+
+def mutate(request, code, edit):
+    with store.db() as conn:
+        for _ in range(12):
+            room, revision = read_room(conn, code)
+            player, changed = edit(room)
+            if not changed:
+                return room, revision, player
             written = conn.execute(store.sql("""
                 UPDATE race_rooms SET data = ?, revision = revision + 1 WHERE code = ? AND revision = ?
             """), (json.dumps(room), room["code"], revision)).rowcount
-        if written:
-            return room, revision + 1, player
-    raise HTTPException(409, "The room changed. Try again.")
+            if written:
+                revision += 1
+                if store.DATABASE_URL:
+                    conn.execute("SELECT pg_notify('proofloop_race_changes', %s)", (f'{room["code"]}:{revision}',))
+                break
+        else:
+            raise HTTPException(409, "The room changed. Try again.")
+    from_thread.run_sync(request.app.state.race_updates.publish, room["code"], revision, room)
+    return room, revision, player
 
 
 def gate_opens(index):
@@ -117,9 +132,17 @@ def gate_closes(index):
     return gate_opens(index) + TIMING["window"]
 
 
-def active_gate(elapsed):
-    return next((index for index in range(GATES)
-                 if gate_opens(index) <= elapsed < gate_closes(index)), None)
+def schedule_for(room):
+    return room.get("schedule") or [[gate_opens(i), gate_closes(i)] for i in range(GATES)]
+
+
+def finish_at(room, schedule):
+    return schedule[-1][1] + FINISH_STRETCH if "schedule" in room else TIMING["duration"]
+
+
+def active_gate(schedule, elapsed):
+    return next((index for index, (opens, closes) in enumerate(schedule)
+                 if opens <= elapsed < closes), None)
 
 
 def room_questions(room):
@@ -154,8 +177,8 @@ def recently_seen(references):
     now = time.time()
     seen = {}
     for room, _ in verified_history(references):
-        for index, question in enumerate(room_questions(room)):
-            opened = room["starts"] + gate_opens(index)
+        for question, (offset, _) in zip(room_questions(room), schedule_for(room)):
+            opened = room["starts"] + offset
             if opened <= now and (key := question.get("id")):
                 seen[key] = max(seen.get(key, 0), opened)
     return seen
@@ -203,15 +226,22 @@ def receipt(room, player, gate):
 def view(room, revision, player, now=None):
     now = time.time() if now is None else now
     elapsed = now - room["starts"] if room["starts"] is not None else None
+    schedule = schedule_for(room)
+    difficulty = room.get("difficulty", "easy")
+    window = WINDOWS[difficulty]
+    timing = ({"first": FIRST_GATE, "interval": window + GATE_BREAK, "window": window,
+               "duration": finish_at(room, schedule)} if "schedule" in room else TIMING)
     state = ("lobby" if elapsed is None else "countdown" if elapsed < 0 else
-             "results" if elapsed >= TIMING["duration"] else "racing")
-    gate_index = active_gate(elapsed) if elapsed is not None else None
-    closed = [i for i in range(GATES) if elapsed is not None and elapsed >= gate_closes(i)]
+             "results" if elapsed >= timing["duration"] else "racing")
+    gate_index = active_gate(schedule, elapsed) if elapsed is not None else None
+    closed = [i for i, (_, closes) in enumerate(schedule) if elapsed is not None and elapsed >= closes]
     gate = None
     if gate_index is not None:
         question = room_questions(room)[gate_index]
         gate = {"index": gate_index, "skill": question["skill"], "task": question["task"],
-                "closes": room["starts"] + gate_closes(gate_index),
+                "opens": room["starts"] + schedule[gate_index][0],
+                "closes": room["starts"] + schedule[gate_index][1],
+                "brief": question.get("brief") or BRIEFS.get(question["skill"], ""),
                 "choices": [choice["text"] for choice in options(room, gate_index)]}
     players = []
     for lane, racer in enumerate(room["players"]):
@@ -224,9 +254,10 @@ def view(room, revision, player, now=None):
         best = max(driver["score"] for driver in players)
         winners = [driver["id"] for driver in players if driver["score"] == best]
     return {"code": room["code"], "sequence": revision, "state": state, "now": now,
-            "starts": room["starts"], "host": room["host"], "players": players, "timing": TIMING,
-            "difficulty": room.get("difficulty", "easy"),
-            "gate_count": GATES, "last_close": LAST_CLOSE, "gate": gate, "winners": winners,
+            "starts": room["starts"], "host": room["host"], "players": players,
+            "timing": timing, "difficulty": difficulty,
+            "gate_count": GATES, "last_close": schedule[-1][1], "schedule": room.get("schedule"),
+            "gate": gate, "winners": winners,
             "you": {"id": player["id"],
                     "locked_choice": player["answers"].get(str(gate_index)) if gate_index is not None else None,
                     "receipts": [receipt(room, player, index) for index in closed]}}
@@ -237,13 +268,18 @@ def tutorial():
     return TUTORIAL
 
 
+@router.get("/time")
+async def server_time():
+    return {"now": time.time()}
+
+
 @router.post("/history")
 def history(payload: RaceHistory, request: Request):
     accounts.limit(request, "race-history", 40, 300)
     now = time.time()
     results = []
     for room, player in verified_history(payload.previous):
-        finished = room["starts"] + TIMING["duration"]
+        finished = room["starts"] + finish_at(room, schedule_for(room))
         if finished > now:
             continue
         opponent = next(p for p in room["players"] if p["id"] != player["id"])
@@ -287,7 +323,7 @@ def join(code: str, payload: RacerName, request: Request):
             raise HTTPException(409, "Choose a different driver name.")
         players.append(joining)
         return joining, True
-    room, revision, player = mutate(code, edit)
+    room, revision, player = mutate(request, code, edit)
     return {"token": token, "room": view(room, revision, player)}
 
 
@@ -299,33 +335,68 @@ def snapshot(code: str, token: RaceToken = None):
 
 @router.get("/{code}/events")
 async def events(code: str, request: Request, token: RaceToken = None):
-    initial = await asyncio.to_thread(snapshot, code, token)
+    # Subscribe before loading the initial revision. Commits during that read
+    # are queued, including mutations made by a different API process.
+    subscriptions = request.app.state.race_updates.subscribe(code.upper())
+    changes = subscriptions.__enter__()
+    try:
+        initial, initial_revision = await asyncio.to_thread(load_room, code)
+        player = participant(initial, token)
+    except BaseException:
+        subscriptions.__exit__(None, None, None)
+        raise
+
     async def frames():
-        payload = initial
+        room, revision = initial, initial_revision
         signature = None
-        stop = time.monotonic() + 25
-        last_send = 0.0
-        while time.monotonic() < stop and not await request.is_disconnected():
-            current = (payload["sequence"], payload["state"],
-                       payload["gate"]["index"] if payload["gate"] else None,
-                       len(payload["you"]["receipts"]))
-            if current != signature or time.monotonic() - last_send >= 6:
-                yield "data: " + json.dumps(payload, separators=(",", ":")) + "\n\n"
-                signature = current
-                last_send = time.monotonic()
-            if payload["state"] == "results":
-                return
-            await asyncio.sleep(0.45)
-            try:
-                payload = await asyncio.to_thread(snapshot, code, token)
-            except HTTPException:
-                return
+        end = time.monotonic() + 150
+        reconcile = time.monotonic() + HEARTBEAT
+        try:
+            while time.monotonic() < end:
+                payload = view(room, revision, participant(room, token))
+                gate = payload["gate"]
+                current = (revision, payload["state"], gate["index"] if gate else None, len(payload["you"]["receipts"]))
+                if current != signature:
+                    yield "data: " + json.dumps(payload, separators=(",", ":")) + "\n\n"
+                    signature = current
+                if payload["state"] == "results":
+                    return
+
+                wait = min(end, reconcile) - time.monotonic()
+                if payload["starts"] is not None:
+                    elapsed = time.time() - payload["starts"]
+                    boundaries = [0, *(point for gate in schedule_for(room) for point in gate),
+                                  payload["timing"]["duration"]]
+                    # Use the snapshot time when selecting a boundary so a
+                    # deadline crossed while flushing data is sent immediately.
+                    sampled = payload["now"] - payload["starts"]
+                    boundary = next((step for step in boundaries if step > sampled), None)
+                    if boundary is not None:
+                        wait = min(wait, boundary - elapsed)
+                try:
+                    changed_revision, changed_room = await asyncio.wait_for(changes.get(), max(0.001, wait))
+                except TimeoutError:
+                    if time.monotonic() >= reconcile:
+                        room, revision = await asyncio.to_thread(load_room, code)
+                        reconcile = time.monotonic() + HEARTBEAT
+                        yield ": keep-alive\n\n"
+                else:
+                    if changed_revision > revision:
+                        if changed_room is None:
+                            room, revision = await asyncio.to_thread(load_room, code)
+                        else:
+                            room, revision = changed_room, changed_revision
+        except HTTPException:
+            return
+        finally:
+            subscriptions.__exit__(None, None, None)
+
     return StreamingResponse(frames(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
 
 
 @router.post("/{code}/car")
-def choose_car(code: str, payload: CarChoice, token: RaceToken = None):
+def choose_car(code: str, payload: CarChoice, request: Request, token: RaceToken = None):
     def edit(room):
         player = participant(room, token)
         if room["starts"] is not None:
@@ -334,12 +405,12 @@ def choose_car(code: str, payload: CarChoice, token: RaceToken = None):
             return player, False
         player["car"] = payload.car
         return player, True
-    room, revision, player = mutate(code, edit)
+    room, revision, player = mutate(request, code, edit)
     return view(room, revision, player)
 
 
 @router.post("/{code}/start")
-def start(code: str, token: RaceToken = None):
+def start(code: str, request: Request, token: RaceToken = None):
     def edit(room):
         player = participant(room, token)
         if player["id"] != room["host"]:
@@ -350,14 +421,19 @@ def start(code: str, token: RaceToken = None):
             raise HTTPException(409, "Both drivers must be on the grid.")
         if "difficulty" in room:
             assign_questions(room)
+        window = WINDOWS[room.get("difficulty", "easy")]
+        opens = [FIRST_GATE + index * (window + GATE_BREAK) for index in range(GATES)]
+        room["schedule"] = [[offset, offset + window] for offset in opens]
         room["starts"] = time.time() + 4
         return player, True
-    room, revision, player = mutate(code, edit)
+    room, revision, player = mutate(request, code, edit)
     return view(room, revision, player)
 
 
 @router.post("/{code}/answer")
-def answer(code: str, payload: Answer, token: RaceToken = None):
+def answer(code: str, payload: Answer, request: Request, token: RaceToken = None):
+    received = time.time()
+
     def edit(room):
         player = participant(room, token)
         key = str(payload.gate)
@@ -365,9 +441,18 @@ def answer(code: str, payload: Answer, token: RaceToken = None):
             if player["answers"][key] == payload.choice:
                 return player, False
             raise HTTPException(409, "Your choice is already locked.")
-        if room["starts"] is None or active_gate(time.time() - room["starts"]) != payload.gate:
+        schedule = schedule_for(room)
+        if room["starts"] is None or active_gate(schedule, received - room["starts"]) != payload.gate:
             raise HTTPException(409, "That gate is closed. Choose a prompt at the next gate.")
         player["answers"][key] = payload.choice
+        if "schedule" in room and all(key in driver["answers"] for driver in room["players"]):
+            gate = schedule[payload.gate]
+            close = min(gate[1], time.time() - room["starts"] + 0.65)
+            shift = gate[1] - close
+            gate[1] = close
+            for later in schedule[payload.gate + 1:]:
+                later[0] -= shift
+                later[1] -= shift
         return player, True
-    room, revision, player = mutate(code, edit)
+    room, revision, player = mutate(request, code, edit)
     return view(room, revision, player)

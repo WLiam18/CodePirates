@@ -62,13 +62,17 @@ class RaceTests(unittest.TestCase):
 
             bank = questions_for("hard")
             skills = set()
+            latest = started
             for index in range(races.GATES):
-                clock.now = started["starts"] + races.gate_opens(index) + .1
+                opens, deadline = latest["schedule"][index]
+                self.assertAlmostEqual(deadline - opens, races.WINDOWS["hard"])
+                clock.now = started["starts"] + opens + .1
                 host_view = client.get(url, headers=host_token).json()
                 guest_view = client.get(url, headers=guest_token).json()
                 self.assertEqual(host_view["gate"], guest_view["gate"])
                 self.assertEqual(host_view["gate"]["index"], index)
-                self.assertEqual(set(host_view["gate"]), {"index", "skill", "task", "closes", "choices"})
+                self.assertEqual(set(host_view["gate"]), {"index", "skill", "task", "brief", "opens", "closes", "choices"})
+                self.assertTrue(host_view["gate"]["brief"])
                 authored = bank[host_view["gate"]["task"]]
                 skills.add(host_view["gate"]["skill"])
                 best = host_view["gate"]["choices"].index(authored["choices"][0]["text"])
@@ -82,21 +86,29 @@ class RaceTests(unittest.TestCase):
                 self.assertTrue(view["players"][0]["answered"])
                 self.assertEqual(view["players"][0]["score"], index * 20)
                 self.assertIsNone(view["you"]["locked_choice"])
+                self.assertEqual(view["schedule"][index][1], deadline)
                 if index < 4:
-                    self.assertEqual(client.post(url + "/answer", headers=guest_token,
-                                                 json={"gate": index, "choice": middle}).status_code, 200)
+                    response = client.post(url + "/answer", headers=guest_token,
+                                           json={"gate": index, "choice": middle})
+                    self.assertEqual(response.status_code, 200)
+                    both_locked = response.json()
+                    self.assertTrue(all(driver["answered"] for driver in both_locked["players"]))
+                    self.assertEqual(both_locked["players"][0]["score"], index * 20)
+                    self.assertAlmostEqual(both_locked["gate"]["closes"] - clock.now, .65)
+                    deadline = both_locked["schedule"][index][1]
+                    self.assertAlmostEqual(both_locked["schedule"][index + 1][0] - deadline, races.GATE_BREAK)
 
-                clock.now = started["starts"] + races.gate_closes(index) + .1
+                clock.now = started["starts"] + deadline + .1
                 if index == 4:
                     self.assertEqual(client.post(url + "/answer", headers=guest_token,
                                                  json={"gate": index, "choice": best}).status_code, 409)
-                closed = client.get(url, headers=guest_token).json()
-                self.assertEqual(closed["players"][0]["boosts"], [20] * (index + 1))
-                self.assertIn("feedback", closed["you"]["receipts"][-1])
-                self.assertNotIn("receipts", closed["players"][0])
+                latest = client.get(url, headers=guest_token).json()
+                self.assertEqual(latest["players"][0]["boosts"], [20] * (index + 1))
+                self.assertIn("feedback", latest["you"]["receipts"][-1])
+                self.assertNotIn("receipts", latest["players"][0])
 
             self.assertEqual(skills, set(races.SKILLS))
-            clock.now = started["starts"] + races.TIMING["duration"]
+            clock.now = started["starts"] + latest["timing"]["duration"] + .1
             with client.stream("GET", url + "/events", headers=host_token) as stream:
                 self.assertIn("text/event-stream", stream.headers["content-type"])
                 scoreboard = json.loads(next(stream.iter_lines()).removeprefix("data: "))
@@ -130,7 +142,7 @@ class RaceTests(unittest.TestCase):
 
             first_seats, first, host_headers = open_race([], [])
             self.assertEqual(client.post("/v1/races/history", json={"previous": first_seats}).json(), [])
-            clock.now = first["starts"] + races.gate_opens(0) + .5
+            clock.now = first["starts"] + first["schedule"][0][0] + .5
             sid = first_seats[0]["code"]
             first_view = client.get(f"/v1/races/{sid}", headers=host_headers).json()
             first_gate = first_view["gate"]
@@ -138,7 +150,7 @@ class RaceTests(unittest.TestCase):
             chosen = first_gate["choices"].index(best)
             self.assertEqual(client.post(f"/v1/races/{sid}/answer", headers=host_headers,
                                          json={"gate": 0, "choice": chosen}).status_code, 200)
-            clock.now = first["starts"] + races.TIMING["duration"] + 1
+            clock.now = first["starts"] + first["timing"]["duration"] + 1
 
             # Only the guest supplies an older seat. The host's new questions still avoid it.
             second_seats, _, _ = open_race([], [first_seats[1]])

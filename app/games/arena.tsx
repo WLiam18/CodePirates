@@ -41,6 +41,7 @@ export const CourseScene = dynamic(() => import("./track-scene"), {
 
 type OptionsProps = {
   task: string;
+  brief?: string;
   choices: string[];
   choice: number | null;
   disabled?: boolean;
@@ -49,6 +50,7 @@ type OptionsProps = {
 
 function PromptOptions({
   task,
+  brief,
   choices,
   choice,
   disabled,
@@ -74,6 +76,7 @@ function PromptOptions({
   return (
     <>
       <p className="pc-task">{task}</p>
+      {brief && <p className="pc-brief">{brief}</p>}
       <ol className="pc-options" aria-label="Prompt options">
         {choices.map((option, index) => (
           <li key={option}>
@@ -235,40 +238,63 @@ function LiveGate({
 }: {
   gate: PromptGate;
   choice: number | null;
-  pending: boolean;
+  pending: number | null;
   seconds: number;
   room: RaceRoom;
   onChoose: (index: number) => void;
 }) {
   const left = Math.max(0, Math.ceil(seconds));
+  const window = gate.closes - (gate.opens ?? gate.closes - room.timing.window);
+  const bothLocked = room.players.every((driver) => driver.answered);
+  const opponentLocked = room.players.some(
+    (driver) => driver.id !== room.you.id && driver.answered,
+  );
   return (
     <>
       <div className="pc-panel-bar">
         <span>
-          Prompt {gate.index + 1} of {room.gate_count}
+          Gate {gate.index + 1} of {room.gate_count}
         </span>
         <span
           className={left <= 4 && choice === null ? "pc-time-low" : undefined}
         >
-          {left}s
+          {bothLocked ? "Both locked" : left + "s"}
         </span>
       </div>
+      <progress
+        className={
+          left <= 4 && choice === null
+            ? "pc-gate-timer pc-time-low"
+            : "pc-gate-timer"
+        }
+        aria-label="Time remaining to choose"
+        max={window}
+        value={Math.min(window, Math.max(0, seconds))}
+      />
       <div className="pc-panel-content">
-        <h2>Which prompt works best?</h2>
+        <h2>{gate.skill}</h2>
         <PromptOptions
           task={gate.task}
+          brief={gate.brief}
           choices={gate.choices}
-          choice={choice}
-          disabled={pending || left === 0}
+          choice={choice ?? pending}
+          disabled={pending !== null || left === 0}
           onChoose={onChoose}
         />
         <p className="pc-panel-hint" role="status">
           {choice !== null ? (
             <>
-              <Check size={14} /> Locked in. Boosts apply when the gate closes.
+              <Check size={14} />{" "}
+              {bothLocked
+                ? "Boosts incoming"
+                : "Locked in. Waiting for your rival."}
             </>
-          ) : pending ? (
+          ) : pending !== null ? (
             <>Locking your choice…</>
+          ) : left === 0 ? (
+            <>Gate closed. Checking both choices…</>
+          ) : opponentLocked ? (
+            <>Your rival has locked in. You still have time to choose.</>
           ) : (
             <>
               <Keyboard size={15} /> Choose a prompt or press 1, 2, or 3.
@@ -355,14 +381,19 @@ export function RaceArena({
 }) {
   const [camera, setCamera] = useState<CameraView>("chase");
   const [clock, setClock] = useState(serverTime);
+  const [pendingAnswer, setPendingAnswer] = useState<{
+    gate: number;
+    choice: number;
+  }>();
   const starts = room.starts ?? 0;
   const state = room.state;
   const elapsed = Math.max(0, clock - starts);
   const latest = room.you.receipts.at(-1);
-  const revisedGate = room.gate && clock < room.gate.closes ? room.gate : null;
+  const activeGate = room.gate;
   const targetGate =
+    room.schedule?.[room.you.receipts.length]?.[0] ??
     room.timing.first + room.you.receipts.length * room.timing.interval;
-  const inGrid = state === "countdown";
+  const inGrid = clock < starts;
   const finished = state === "results";
   const raceView = inGrid || finished ? "track" : camera;
   const own = room.players.find((driver) => driver.id === room.you.id);
@@ -377,7 +408,7 @@ export function RaceArena({
     const update = () => setClock(serverTime());
     update();
     if (finished) return;
-    const timer = window.setInterval(update, 150);
+    const timer = window.setInterval(update, 100);
     return () => window.clearInterval(timer);
   }, [serverTime, finished]);
 
@@ -394,6 +425,7 @@ export function RaceArena({
       cars: room.players.map((driver) => {
         const last = driver.boosts.length - 1;
         const triggered =
+          room.schedule?.[last]?.[1] ??
           room.timing.first + last * room.timing.interval + room.timing.window;
         return {
           id: driver.id,
@@ -403,7 +435,10 @@ export function RaceArena({
             ? duelLaps + 0.018
             : progressFor(room, driver, sinceStart) * (duelLaps + 0.018),
           boosting:
-            !finished && driver.boosts[last] > 0 && sinceStart - triggered < 5,
+            !finished &&
+            driver.boosts[last] > 0 &&
+            sinceStart >= triggered &&
+            sinceStart - triggered < 4,
         };
       }),
     };
@@ -434,7 +469,7 @@ export function RaceArena({
         room={room}
         elapsed={elapsed}
       />
-      <div className="pc-arena-layout">
+      <div className="pc-arena-layout" data-duel="">
         <CourseDisplay
           frame={frame}
           camera={camera}
@@ -455,14 +490,21 @@ export function RaceArena({
           )}
         </CourseDisplay>
         <section className="pc-prompt-panel" aria-label="Prompt gate">
-          {revisedGate && !finished ? (
+          {activeGate && !finished ? (
             <LiveGate
-              gate={revisedGate}
+              gate={activeGate}
               choice={room.you.locked_choice}
-              pending={!!busy}
-              seconds={revisedGate.closes - clock}
+              pending={
+                busy === "answer" && pendingAnswer?.gate === activeGate.index
+                  ? pendingAnswer.choice
+                  : null
+              }
+              seconds={activeGate.closes - clock}
               room={room}
-              onChoose={(choice) => onChoose(revisedGate.index, choice)}
+              onChoose={(choice) => {
+                setPendingAnswer({ gate: activeGate.index, choice });
+                onChoose(activeGate.index, choice);
+              }}
             />
           ) : (
             <>

@@ -758,6 +758,28 @@ body:has(.pc-page) {
   color: var(--pc-red);
   font-weight: 600;
 }
+.pc-gate-timer {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  background: var(--pc-terrain);
+  color: var(--pc-green);
+}
+.pc-gate-timer.pc-time-low {
+  color: var(--pc-red);
+}
+.pc-gate-timer::-webkit-progress-bar {
+  background: var(--pc-terrain);
+}
+.pc-gate-timer::-webkit-progress-value {
+  background: currentColor;
+}
+.pc-gate-timer::-moz-progress-bar {
+  background: currentColor;
+}
 .pc-panel-content {
   padding: 16px 12px;
 }
@@ -780,6 +802,13 @@ body:has(.pc-page) {
 }
 .pc-panel-content p.pc-task {
   color: var(--pc-ink);
+}
+.pc-panel-content p.pc-brief {
+  border-inline-start: 2px solid var(--pc-green);
+  padding-inline-start: 9px;
+  color: var(--pc-ink);
+  font-weight: 600;
+  font-size: 0.84rem;
 }
 .pc-options {
   padding: 0;
@@ -1007,6 +1036,16 @@ body:has(.pc-page) {
   }
   .pc-stage {
     height: clamp(200px, 55vw, 250px);
+  }
+  .pc-arena-layout[data-duel] .pc-stage {
+    height: clamp(145px, 42vw, 190px);
+  }
+  .pc-arena-layout[data-duel] .pc-field-top,
+  .pc-arena-layout[data-duel] .pc-field-bottom {
+    padding-block: 5px;
+  }
+  .pc-arena-layout[data-duel] .pc-options button {
+    min-height: 44px;
   }
   .pc-drivers {
     gap: 8px;

@@ -112,7 +112,8 @@ export default function TrackScene({ frame, preview = false }: TrackProps) {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.22;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.65));
+    const pixelLimit = matchMedia("(pointer: coarse)").matches ? 1.25 : 1.65;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelLimit));
     renderer.domElement.setAttribute("aria-hidden", "true");
     holder.appendChild(renderer.domElement);
 

@@ -33,6 +33,7 @@ async function forward(
   }
   const headers = new Headers();
   for (const key of [
+    "accept",
     "content-type",
     "x-workspace-key",
     "x-session-key",
@@ -42,6 +43,9 @@ async function forward(
   ]) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
+  }
+  if (/^v1\/races\/[^/]+\/events$/.test(route)) {
+    headers.set("Accept-Encoding", "identity");
   }
   if (route === "v1/internal/notifications") {
     const authorization = request.headers.get("authorization");
@@ -114,6 +118,9 @@ async function forward(
       headers: resultHeaders,
     });
   } catch (error) {
+    if (request.signal.aborted) {
+      return new Response(null, { status: 499 });
+    }
     clearAssessmentHost();
     console.error(
       "Assessment backend request failed",
