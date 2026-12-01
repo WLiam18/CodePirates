@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-const scoreDuration = 2000;
+const scoreDuration = 1300;
 
 export function HomeScrollMotion() {
   useEffect(() => {
@@ -12,37 +12,49 @@ export function HomeScrollMotion() {
     const bar = scorecard?.querySelector<HTMLElement>(".home-score-bar");
     const finalTotal = Number(total?.textContent ?? 0);
     let observer: IntersectionObserver | undefined;
+    let scoreAnimation: Animation | undefined;
     let frame = 0;
     let scorePlayed = false;
 
     function finishScore() {
       cancelAnimationFrame(frame);
       frame = 0;
+      scoreAnimation?.cancel();
+      scoreAnimation = undefined;
       if (total) total.textContent = String(finalTotal);
-      bar?.style.removeProperty("scale");
     }
 
     function animateScore(card: Element) {
       if (!total || !bar) return;
       scorePlayed = true;
-      let start: number | undefined;
+      if (typeof bar.animate !== "function") {
+        observer?.unobserve(card);
+        return;
+      }
 
-      const tick = (now: number) => {
-        start ??= now;
-        const time = Math.min((now - start) / scoreDuration, 1);
-        if (time === 1) {
+      const animation = bar.animate(
+        [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
+        {
+          duration: scoreDuration,
+          easing: "cubic-bezier(0.22, 0.31, 0.7, 0.87)",
+          fill: "both",
+        },
+      );
+      scoreAnimation = animation;
+
+      const tick = () => {
+        if (animation.playState === "finished") {
           finishScore();
           observer?.unobserve(card);
           return;
         }
-        const progress = time * time * (3 - 2 * time);
+        const progress = animation.effect?.getComputedTiming().progress ?? 0;
         const value = String(Math.floor(finalTotal * progress));
         if (total.textContent !== value) total.textContent = value;
-        bar.style.scale = progress + " 1";
         frame = requestAnimationFrame(tick);
       };
 
-      tick(performance.now());
+      tick();
     }
 
     function stop() {

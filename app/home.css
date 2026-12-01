@@ -287,7 +287,6 @@
   transform: rotate(var(--object-rotation));
   animation: home-object-float var(--object-duration) ease-in-out
     var(--object-delay) infinite alternate paused;
-  filter: blur(var(--object-blur));
 }
 @keyframes home-object-float {
   from {
@@ -1018,7 +1017,7 @@
     font-size: clamp(3.35rem, 8.3vw, 5.5rem);
   }
   .home-object[data-object="gauge"],
-  .home-object[data-object="bug"] {
+  .home-object[data-object="buddy"] {
     display: none;
   }
   .home-object[data-object="tile"] {
@@ -1031,15 +1030,18 @@
     top: 9%;
     left: 90%;
   }
-  .home-object[data-object="buddy"] {
-    --object-unit: 0.65px;
-    top: 90%;
-    left: 11%;
+  .home-object[data-object="bug"],
+  .home-object[data-object="bubble"] {
+    --object-inset: clamp(46px, 11%, 86px);
+    top: calc(100% - clamp(49px, 8vw, 69px));
+  }
+  .home-object[data-object="bug"] {
+    --object-unit: clamp(0.6px, calc(100vw / 1050), 0.82px);
+    left: var(--object-inset);
   }
   .home-object[data-object="bubble"] {
     --object-unit: 0.6px;
-    top: 91%;
-    left: 89%;
+    left: calc(100% - var(--object-inset));
   }
   .home-score-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -1154,9 +1156,6 @@
   .home-hero-chips {
     margin-top: 15px;
   }
-  .home-object[data-object="buddy"] {
-    display: none;
-  }
   .home-object[data-object="tile"] {
     --object-unit: 0.4px;
     top: 8%;
@@ -1168,9 +1167,7 @@
     left: 86%;
   }
   .home-object[data-object="bubble"] {
-    --object-unit: 0.44px;
-    top: 92%;
-    left: 83%;
+    --object-unit: clamp(0.4px, calc(100vw / 950), 0.48px);
   }
   .home-walkthrough-slide {
     grid-template-columns: minmax(0, 1fr);

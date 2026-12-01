@@ -9,7 +9,6 @@ type HeroObjectConfig = {
   anchor: [number, number];
   depth: number;
   rotation: number;
-  blur: number;
   delay: number;
 };
 
@@ -20,7 +19,6 @@ const objects: HeroObjectConfig[] = [
     anchor: [10, 21],
     depth: 1,
     rotation: -9,
-    blur: 0,
     delay: -3.4,
   },
   {
@@ -29,7 +27,6 @@ const objects: HeroObjectConfig[] = [
     anchor: [10.4, 53],
     depth: 1,
     rotation: 2,
-    blur: 0,
     delay: -5.1,
   },
   {
@@ -38,7 +35,6 @@ const objects: HeroObjectConfig[] = [
     anchor: [11, 84],
     depth: 0.6,
     rotation: -10,
-    blur: 0,
     delay: -1.2,
   },
   {
@@ -47,7 +43,6 @@ const objects: HeroObjectConfig[] = [
     anchor: [90, 19],
     depth: 0.6,
     rotation: 13,
-    blur: 0,
     delay: -6.3,
   },
   {
@@ -56,7 +51,6 @@ const objects: HeroObjectConfig[] = [
     anchor: [89.4, 49],
     depth: 1,
     rotation: 10,
-    blur: 0,
     delay: -2.1,
   },
   {
@@ -65,13 +59,12 @@ const objects: HeroObjectConfig[] = [
     anchor: [90.8, 81],
     depth: 0.3,
     rotation: -16,
-    blur: 1.35,
     delay: -4.5,
   },
 ];
 
 function HeroObject({ object }: { object: HeroObjectConfig }) {
-  const { id, size, anchor, depth, rotation, blur, delay } = object;
+  const { id, size, anchor, depth, rotation, delay } = object;
   return (
     <div
       className="home-object"
@@ -84,7 +77,6 @@ function HeroObject({ object }: { object: HeroObjectConfig }) {
           "--object-depth": depth,
           "--pointer-depth": depth === 0.6 ? 2 / 3 : depth === 0.3 ? 1 / 3 : 1,
           "--object-rotation": rotation + "deg",
-          "--object-blur": blur + "px",
           "--object-delay": delay + "s",
           "--object-duration": 6 + Math.abs(delay % 4) + "s",
         } as CSSProperties
