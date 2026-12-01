@@ -267,10 +267,13 @@ def health():
 
 
 @app.post("/v1/internal/notifications")
-def dispatch_notifications(request: Request):
+def dispatch_notifications(request: Request, readiness: bool = False):
     secret = os.getenv("PROOFLOOP_CRON_SECRET", "")
     if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + secret):
         raise HTTPException(401, "Scheduler authentication required.")
+    if readiness:
+        return {"database": "postgres" if store.DATABASE_URL else "sqlite", "connections": store.DATABASE_STARTUP,
+                "email_mode": notifications.mail_mode()}
     return {"processed": notifications.drain()}
 
 @app.get("/v1/challenges")

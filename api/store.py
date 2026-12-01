@@ -9,6 +9,7 @@ from .catalog import TEMPLATES
 
 DATABASE_URL = os.getenv("DATABASE_URL") or ""
 SQLITE_PATH = Path(os.getenv("SQLITE_PATH", "data/proofloop.sqlite3"))
+DATABASE_STARTUP = []
 
 
 def startup():
@@ -22,21 +23,33 @@ def startup():
         return
 
     from psycopg import OperationalError
+    from urllib.parse import urlsplit
 
-    try:
-        with db() as connection:
-            connection.execute("SELECT 1")
-    except OperationalError:
-        if marker.exists():
-            raise
-        # A failed first connection must leave the existing workspace usable.
-        # Once the cutover completes, never read the stale legacy snapshot.
-        logging.getLogger(__name__).warning("Postgres cutover unavailable. Keeping the existing SQLite database.")
-        DATABASE_URL = ""
-        initialize()
-    else:
+    alternatives = os.getenv("PROOFLOOP_DATABASE_FALLBACKS", "").splitlines()
+    DATABASE_STARTUP.clear()
+    last_error = None
+    for candidate in (DATABASE_URL, *filter(None, alternatives)):
+        DATABASE_URL = candidate
+        try:
+            with db() as connection:
+                connection.execute("SELECT 1")
+        except OperationalError as error:
+            message = str(error).casefold()
+            reason = ("authentication" if any(term in message for term in ("authentication", "tenant", "password failed"))
+                      else "tls" if any(term in message for term in ("certificate", "ssl", "tls")) else "network")
+            DATABASE_STARTUP.append({"host": urlsplit(candidate).hostname, "result": reason})
+            last_error = error
+            continue
         initialize()
         marker.touch()
+        DATABASE_STARTUP.append({"host": urlsplit(candidate).hostname, "result": "connected"})
+        return
+    if marker.exists():
+        raise RuntimeError("Postgres is unavailable after the workspace migration.") from last_error
+    # A failed first connection must leave the existing workspace usable.
+    logging.getLogger(__name__).warning("Postgres cutover unavailable. Keeping the existing SQLite database.")
+    DATABASE_URL = ""
+    initialize()
 
 @contextmanager
 def db():

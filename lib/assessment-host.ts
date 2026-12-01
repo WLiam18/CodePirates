@@ -57,6 +57,7 @@ async function ensureSandbox(release: string, token: string): Promise<Host> {
         EVALUATOR_ACCESS_KEY: process.env.EVALUATOR_ACCESS_KEY || "",
         GROQ_API_KEY: process.env.GROQ_API_KEY || "",
         DATABASE_URL: process.env.DATABASE_URL || "",
+        PROOFLOOP_DATABASE_FALLBACKS: process.env.PROOFLOOP_DATABASE_FALLBACKS || "",
         PROOFLOOP_IMPORT_SQLITE: process.env.PROOFLOOP_IMPORT_SQLITE || "",
         PROOFLOOP_APP_ORIGIN:
           process.env.PROOFLOOP_APP_ORIGIN ||
