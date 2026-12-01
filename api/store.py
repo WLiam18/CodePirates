@@ -1,13 +1,42 @@
 import json
+import logging
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .catalog import TEMPLATES
 
 DATABASE_URL = os.getenv("DATABASE_URL") or ""
 SQLITE_PATH = Path(os.getenv("SQLITE_PATH", "data/proofloop.sqlite3"))
+
+
+def startup():
+    global DATABASE_URL
+    migrating = bool(DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1" and SQLITE_PATH.exists())
+    marker = SQLITE_PATH.with_suffix(".postgres-active")
+    if marker.exists() and not DATABASE_URL:
+        raise RuntimeError("Keep DATABASE_URL configured after importing the existing workspace data.")
+    if not migrating:
+        initialize()
+        return
+
+    from psycopg import OperationalError
+
+    try:
+        with db() as connection:
+            connection.execute("SELECT 1")
+    except OperationalError:
+        if marker.exists():
+            raise
+        # A failed first connection must leave the existing workspace usable.
+        # Once the cutover completes, never read the stale legacy snapshot.
+        logging.getLogger(__name__).warning("Postgres cutover unavailable. Keeping the existing SQLite database.")
+        DATABASE_URL = ""
+        initialize()
+    else:
+        initialize()
+        marker.touch()
 
 @contextmanager
 def db():
@@ -31,6 +60,8 @@ def sql(query):
 
 def initialize():
     with db() as connection:
+        if DATABASE_URL:
+            connection.execute("SELECT pg_advisory_xact_lock(368604941)")
         connection.execute("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS race_rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
@@ -51,9 +82,52 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS candidate_attempts (session_id TEXT PRIMARY KEY REFERENCES sessions(id), user_id TEXT NOT NULL REFERENCES users(id))")
         connection.execute("CREATE INDEX IF NOT EXISTS candidate_attempts_user ON candidate_attempts (user_id)")
         connection.execute("CREATE INDEX IF NOT EXISTS session_workspaces_owner ON session_workspaces (workspace_id, drive_id)")
+        connection.execute("CREATE TABLE IF NOT EXISTS google_identities (subject TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id))")
+        connection.execute("CREATE TABLE IF NOT EXISTS google_flows (state TEXT PRIMARY KEY, data TEXT NOT NULL, expires BIGINT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS password_resets (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires BIGINT NOT NULL)")
+        connection.execute("CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id)")
+        connection.execute("CREATE TABLE IF NOT EXISTS email_outbox (id TEXT PRIMARY KEY, kind TEXT NOT NULL, recipient TEXT NOT NULL, data TEXT NOT NULL, available_at BIGINT NOT NULL, expires BIGINT, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, claim_id TEXT, claim_until BIGINT NOT NULL DEFAULT 0, provider_id TEXT)")
+        connection.execute("CREATE INDEX IF NOT EXISTS email_outbox_due ON email_outbox (available_at, id) WHERE status = 'pending'")
+        if DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1":
+            connection.execute("GRANT SELECT (status, available_at, claim_until) ON email_outbox TO postgres")
+        import_legacy_sqlite(connection)
         for challenge in TEMPLATES:
             connection.execute(sql("INSERT INTO challenges (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
                                (challenge["id"], json.dumps(challenge)))
+
+
+def import_legacy_sqlite(destination):
+    if not DATABASE_URL or os.getenv("PROOFLOOP_IMPORT_SQLITE") != "1" or not SQLITE_PATH.exists():
+        return
+    # The named API Sandbox is stopped before its successor imports the snapshot.
+    # Copy the old rows and the import marker in one destination transaction.
+    tables = (
+        "challenges", "sessions", "race_rooms", "workspaces", "demo_workspaces", "users",
+        "account_profiles", "account_sessions", "team_invitations", "request_limits",
+        "workspace_challenges", "drives", "individual_assessments", "drive_invites",
+        "session_workspaces", "candidate_attempts", "google_identities", "google_flows",
+        "password_resets", "email_outbox",
+    )
+    from psycopg import sql as pg
+
+    destination.execute("CREATE TABLE IF NOT EXISTS application_imports (id TEXT PRIMARY KEY)")
+    imported = destination.execute("INSERT INTO application_imports VALUES ('sandbox-sqlite-v1') ON CONFLICT DO NOTHING RETURNING id").fetchone()
+    if not imported:
+        return
+    with closing(sqlite3.connect(SQLITE_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+        source.execute("BEGIN")
+        existing = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table in tables:
+            if table not in existing:
+                continue
+            rows = source.execute(f'SELECT * FROM "{table}"')
+            columns = [item[0] for item in rows.description]
+            names = pg.SQL(", ").join(map(pg.Identifier, columns))
+            values = pg.SQL(", ").join([pg.Placeholder()] * len(columns))
+            statement = pg.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING").format(pg.Identifier(table), names, values)
+            with destination.cursor() as cursor:
+                while batch := rows.fetchmany(250):
+                    cursor.executemany(statement, batch)
 
 def collection(table):
     with db() as connection:
@@ -141,12 +215,15 @@ def write_workspace_challenge(workspace_id, record):
         connection.execute(sql("INSERT INTO workspace_challenges (workspace_id, id, data) VALUES (?, ?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET data = excluded.data"),
                            (workspace_id, record["id"], json.dumps(record)))
 
-def save_session(record):
+def save_session(record, notify_completion=False):
     revision = record["_revision"]
     payload = {key: value for key, value in record.items() if key != "_revision"}
     with db() as connection:
         changed = connection.execute(sql("UPDATE sessions SET data = ?, revision = revision + 1 WHERE id = ? AND revision = ?"),
                                      (json.dumps(payload), record["id"], revision)).rowcount
+        if changed and notify_completion:
+            from .notifications import assessment_finished
+            assessment_finished(connection, record)
     if changed:
         record["_revision"] += 1
     return bool(changed)

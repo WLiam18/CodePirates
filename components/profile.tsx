@@ -4,6 +4,7 @@ import Image from "next/image";
 import { Check, Save } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ErrorBox } from "./ui";
+import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
 import { request, roleLabel, type Account, type AvatarId } from "./types";
 
 const portraits = [
@@ -64,6 +65,12 @@ export function AccountProfile({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [connectionError, setConnectionError] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const code = new URLSearchParams(window.location.search).get("google");
+    return code ? (googleMessages[code] ?? "") : "";
+  });
   const role = roleLabel[account.role];
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -90,6 +97,17 @@ export function AccountProfile({
     setSelected(avatar);
     setSaved(false);
     setError("");
+  }
+
+  async function connectGoogle() {
+    setConnecting(true);
+    setConnectionError("");
+    try {
+      await startGoogle("link");
+    } catch (failure) {
+      setConnectionError((failure as Error).message);
+      setConnecting(false);
+    }
   }
 
   return (
@@ -132,6 +150,25 @@ export function AccountProfile({
                 <dd>{account.workspace}</dd>
               </div>
             </dl>
+            {!account.demo &&
+              (account.google_available || account.google_connected) && (
+                <div className="profile-google">
+                  {account.google_connected ? (
+                    <p>
+                      <Check size={16} aria-hidden="true" /> Google sign-in
+                      connected
+                    </p>
+                  ) : (
+                    <GoogleButton
+                      disabled={connecting}
+                      onClick={() => void connectGoogle()}
+                    >
+                      {connecting ? "Opening Google…" : "Connect Google"}
+                    </GoogleButton>
+                  )}
+                  <ErrorBox error={connectionError} />
+                </div>
+              )}
           </div>
         </section>
         <form className="dash-card profile-form" onSubmit={save}>

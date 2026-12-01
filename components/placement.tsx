@@ -329,8 +329,10 @@ function CandidateInviteForm({
 
 export function PlacementDrives({
   onReview,
+  emailMode,
 }: {
   onReview: (id: string, title: string) => void;
+  emailMode?: "disabled" | "test" | "live";
 }) {
   const [view, setView] = useState<View>({ kind: "list" });
   const [drives, setDrives] = useState<Drive[]>();
@@ -381,6 +383,14 @@ export function PlacementDrives({
         <div>
           <h1>Placement drives</h1>
           <p>Schedule assessments and manage access for each hiring batch.</p>
+          {emailMode === "test" && (
+            <p>Email is in test mode. Reminders go to the test inbox only.</p>
+          )}
+          {emailMode === "live" && (
+            <p>
+              ProofLoop sends QR reminders 15 minutes before check-in opens.
+            </p>
+          )}
         </div>
         <button
           className="studio-btn accent"

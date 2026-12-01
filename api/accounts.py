@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field, field_validator
 
+from . import notifications
 from .store import db, insert_session, sql
 
 router = APIRouter(prefix="/v1")
@@ -80,6 +81,11 @@ class Invitation(BaseModel):
     email: str = Field(max_length=254)
     email_format = field_validator("email")(normalized_email)
 
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=43, max_length=43)
+    password: str = Field(min_length=12, max_length=128)
+
 class AvatarPreference(BaseModel):
     avatar: Literal["round-glasses", "beanie", "curly", "headphones", "fringe", "ponytail", "wavy", "star-glasses"] | None
 
@@ -115,6 +121,17 @@ def current(request):
             WHERE s.token = ? AND s.expires > ?
         """), (digest(token), int(time.time()))).fetchone()
     return user_view(row) if row else None
+
+
+def google_available():
+    return bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"))
+
+
+def account_settings(user):
+    with db() as connection:
+        connected = connection.execute(sql("SELECT 1 FROM google_identities WHERE user_id = ?"), (user["id"],)).fetchone()
+    return {**user, "google_connected": bool(connected), "google_available": google_available(),
+            "email_mode": "disabled" if user["demo"] else notifications.mail_mode()}
 
 
 def require(request, admin=False):
@@ -189,41 +206,50 @@ def login_demo(payload, request, response):
     return user_view(row)
 
 
+def create_account(connection, email, name, workspace, invitation_hash, password_hash):
+    if email in DEMO_BY_EMAIL or email.endswith("@accounts.proofloop.test"):
+        raise HTTPException(409, "Use the sign-in page for demo accounts.")
+    workspace = workspace.strip()
+    if not invitation_hash and not workspace:
+        raise HTTPException(422, "Enter a workspace name.")
+    user_id = uuid.uuid4().hex
+    if invitation_hash:
+        invitation = connection.execute(sql("""
+            UPDATE team_invitations SET claimed = 1
+            WHERE token = ? AND email = ? AND expires > ? AND claimed = 0
+            RETURNING workspace_id
+        """), (invitation_hash, email, int(time.time()))).fetchone()
+        if not invitation:
+            raise HTTPException(400, "This invitation is unavailable or was sent to a different email.")
+        workspace_id = invitation[0]
+        workspace, is_demo = connection.execute(sql("""
+            SELECT w.name, d.id FROM workspaces w LEFT JOIN demo_workspaces d ON d.id = w.id WHERE w.id = ?
+        """), (workspace_id,)).fetchone()
+        role = "evaluator"
+    else:
+        workspace_id = uuid.uuid4().hex
+        connection.execute(sql("INSERT INTO workspaces (id, name) VALUES (?, ?)"), (workspace_id, workspace))
+        role, is_demo = "admin", None
+    inserted = connection.execute(sql("""
+        INSERT INTO users (id, workspace_id, role, email, name, password_hash)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING
+    """), (user_id, workspace_id, role, email, name, password_hash)).rowcount
+    if not inserted:
+        raise HTTPException(409, "This email already has an account. Sign in to continue.")
+    if not is_demo:
+        notifications.enqueue(connection, "welcome", user_id, email, {"name": name, "workspace": workspace})
+    return user_view((user_id, name, email, role, workspace_id, workspace, None, is_demo))
+
+
 @router.post("/account/signup", status_code=201)
 def signup(payload: Signup, request: Request, response: Response):
     limit(request, "signup", 8)
-    if payload.email in DEMO_BY_EMAIL or payload.email.endswith("@accounts.proofloop.test"):
-        raise HTTPException(409, "Use the sign-in page for demo accounts.")
-    workspace = payload.workspace.strip()
-    if not payload.invitation and not workspace:
-        raise HTTPException(422, "Enter a workspace name.")
     password_hash = PASSWORDS.hash(payload.password)
-    user_id = uuid.uuid4().hex
     with db() as connection:
-        if payload.invitation:
-            token_hash = digest(payload.invitation)
-            invitation = connection.execute(sql("""
-                UPDATE team_invitations SET claimed = 1
-                WHERE token = ? AND email = ? AND expires > ? AND claimed = 0
-                RETURNING workspace_id
-            """), (token_hash, payload.email, int(time.time()))).fetchone()
-            if not invitation:
-                raise HTTPException(400, "This invitation is unavailable or was sent to a different email.")
-            workspace_id = invitation[0]
-            workspace = connection.execute(sql("SELECT name FROM workspaces WHERE id = ?"), (workspace_id,)).fetchone()[0]
-            role = "evaluator"
-        else:
-            workspace_id = uuid.uuid4().hex
-            connection.execute(sql("INSERT INTO workspaces (id, name) VALUES (?, ?)"), (workspace_id, workspace))
-            role = "admin"
-        inserted = connection.execute(sql("""
-            INSERT INTO users (id, workspace_id, role, email, name, password_hash)
-            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING
-        """), (user_id, workspace_id, role, payload.email, payload.name, password_hash)).rowcount
-        if not inserted:
-            raise HTTPException(409, "This email already has an account. Sign in to continue.")
-        issue(connection, request, response, user_id)
-    return user_view((user_id, payload.name, payload.email, role, workspace_id, workspace, None))
+        user = create_account(connection, payload.email, payload.name, payload.workspace,
+                              digest(payload.invitation) if payload.invitation else None, password_hash)
+        issue(connection, request, response, user["id"])
+    return user
 
 
 @router.post("/account/login")
@@ -240,8 +266,8 @@ def login(payload: Login, request: Request, response: Response):
             LEFT JOIN account_profiles p ON p.user_id = u.id LEFT JOIN demo_workspaces d ON d.id = w.id
             WHERE u.email = ?
         """), (payload.email,)).fetchone()
-    valid = PASSWORDS.verify(payload.password, row[-1] if row else DUMMY_PASSWORD)
-    if not row or not valid:
+    valid = PASSWORDS.verify(payload.password, row[-1] if row and row[-1] else DUMMY_PASSWORD)
+    if not row or not row[-1] or not valid:
         raise HTTPException(401, "Email or password is incorrect.")
     with db() as connection:
         issue(connection, request, response, row[0])
@@ -250,7 +276,45 @@ def login(payload: Login, request: Request, response: Response):
 
 @router.get("/account")
 def profile(request: Request):
-    return require(request)
+    return account_settings(require(request))
+
+
+@router.post("/account/password/forgot", status_code=202)
+def forgot_password(payload: Invitation, request: Request):
+    limit(request, "forgot-password", 8)
+    if notifications.mail_mode() == "disabled":
+        raise HTTPException(503, "Password reset email is unavailable.")
+    now = int(time.time())
+    with db() as connection:
+        row = connection.execute(sql("""
+            SELECT u.id FROM users u LEFT JOIN demo_workspaces d ON d.id = u.workspace_id
+            WHERE u.email = ? AND d.id IS NULL
+        """), (payload.email,)).fetchone()
+        if row:
+            token = secrets.token_urlsafe(32)
+            if notifications.enqueue(connection, "password_reset", digest(token), payload.email,
+                                     {"token": token}, expires=now + 1800):
+                connection.execute(sql("DELETE FROM password_resets WHERE user_id = ? OR expires <= ?"), (row[0], now))
+                connection.execute(sql("INSERT INTO password_resets (token, user_id, expires) VALUES (?, ?, ?)"),
+                                   (digest(token), row[0], now + 1800))
+    return {"ok": True}
+
+
+@router.post("/account/password/reset")
+def reset_password(payload: PasswordReset, request: Request, response: Response):
+    limit(request, "reset-password", 12)
+    password_hash = PASSWORDS.hash(payload.password)
+    with db() as connection:
+        row = connection.execute(sql("""
+            DELETE FROM password_resets WHERE token = ? AND expires > ? RETURNING user_id
+        """), (digest(payload.token), int(time.time()))).fetchone()
+        if not row:
+            raise HTTPException(400, "This reset link has expired or was already used.")
+        connection.execute(sql("UPDATE users SET password_hash = ? WHERE id = ?"), (password_hash, row[0]))
+        connection.execute(sql("DELETE FROM account_sessions WHERE user_id = ?"), (row[0],))
+        connection.execute(sql("DELETE FROM password_resets WHERE user_id = ?"), (row[0],))
+        issue(connection, request, response, row[0])
+    return {"ok": True}
 
 
 @router.put("/account/avatar")
@@ -264,7 +328,7 @@ def set_avatar(payload: AvatarPreference, request: Request):
                 INSERT INTO account_profiles (user_id, avatar) VALUES (?, ?)
                 ON CONFLICT (user_id) DO UPDATE SET avatar = excluded.avatar
             """), (user["id"], payload.avatar))
-    return {**user, "avatar": payload.avatar}
+    return account_settings({**user, "avatar": payload.avatar})
 
 
 @router.post("/account/logout", status_code=204)
@@ -301,4 +365,9 @@ def invite(payload: Invitation, request: Request):
                            (owner["workspace_id"], payload.email))
         connection.execute(sql("INSERT INTO team_invitations (token, workspace_id, email, expires) VALUES (?, ?, ?, ?)"),
                            (digest(token), owner["workspace_id"], payload.email, expires))
-    return {"token": token, "expires": expires}
+        queued = False
+        if not owner["demo"]:
+            queued = notifications.enqueue(connection, "team_invite", digest(token), payload.email, {
+                "name": owner["name"], "workspace": owner["workspace"], "token": token, "expires": expires,
+            }, expires=expires)
+    return {"token": token, "expires": expires, "email_queued": queued}

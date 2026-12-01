@@ -12,6 +12,9 @@ async function forward(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
+  const route = path.join("/");
+  const googleCallback =
+    request.method === "GET" && route === "auth/callback/google";
   const origin = request.headers.get("origin");
   const hostName = request.headers.get("host");
   const sameOrigin =
@@ -40,13 +43,19 @@ async function forward(
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
+  if (route === "v1/internal/notifications") {
+    const authorization = request.headers.get("authorization");
+    if (authorization) headers.set("Authorization", authorization);
+  }
   const client = request.headers.get("x-vercel-forwarded-for")?.split(",")[0];
   if (client && process.env.VERCEL === "1")
     headers.set("X-ProofLoop-Client", client);
   try {
     const host = await assessmentHost();
     const url = new URL(
-      path.map(encodeURIComponent).join("/"),
+      (googleCallback ? ["v1", ...path] : path)
+        .map(encodeURIComponent)
+        .join("/"),
       host.baseUrl.replace(/\/$/, "") + "/",
     );
     url.search = request.nextUrl.search;
@@ -55,7 +64,7 @@ async function forward(
       method: request.method,
       headers,
       cache: "no-store",
-      redirect: "error",
+      redirect: googleCallback ? "manual" : "error",
       signal: request.signal,
       body: request.method === "GET" ? undefined : await request.arrayBuffer(),
     });
@@ -74,12 +83,31 @@ async function forward(
       );
     }
     const resultHeaders = new Headers({ "Cache-Control": "no-store" });
-    for (const key of ["content-type", "content-disposition", "cache-control", "retry-after", "x-accel-buffering"]) {
+    for (const key of [
+      "content-type",
+      "content-disposition",
+      "cache-control",
+      "retry-after",
+      "x-accel-buffering",
+    ]) {
       const value = response.headers.get(key);
       if (value) resultHeaders.set(key, value);
     }
     for (const cookie of response.headers.getSetCookie()) {
       resultHeaders.append("Set-Cookie", cookie);
+    }
+    if (googleCallback && response.status === 303) {
+      const destination = response.headers.get("location");
+      if (
+        !destination ||
+        !/^\/(sign-in|sign-up|workspace)(\?|#|$)/.test(destination)
+      ) {
+        return Response.json(
+          { detail: "Invalid sign-in destination." },
+          { status: 502 },
+        );
+      }
+      resultHeaders.set("Location", destination);
     }
     return new Response(response.body, {
       status: response.status,

@@ -16,6 +16,7 @@ import {
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
 import { ErrorBox } from "./ui";
+import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
 import demo from "../api/demo_credentials.json";
 import {
   requestWhenReady,
@@ -47,8 +48,12 @@ const dateTime = (value: number) =>
 
 export function AuthPortal({
   variant,
+  googleAvailable = false,
+  recoveryAvailable = false,
 }: {
   variant: "sign-in" | "sign-up" | "join";
+  googleAvailable?: boolean;
+  recoveryAvailable?: boolean;
 }) {
   const signup = variant === "sign-up";
   const join = variant === "join";
@@ -57,17 +62,44 @@ export function AuthPortal({
   const [inviteCode, setInviteCode] = useState("");
   const [checked, setChecked] = useState<CheckIn>();
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     if (variant === "join" && params.has("code"))
       setInviteCode(params.get("code")!.slice(0, 40));
-    if (variant === "sign-up" && params.has("invite"))
-      setInvitation(params.get("invite")!.slice(0, 100));
+    const google = new URLSearchParams(window.location.search).get("google");
+    if (variant === "sign-up") {
+      const invite =
+        params.get("invite") ??
+        (google ? sessionStorage.getItem("proofloop-google-invite") : null);
+      if (invite) setInvitation(invite.slice(0, 100));
+      sessionStorage.removeItem("proofloop-google-invite");
+    }
+    if (google)
+      setError(googleMessages[google] ?? "Google sign-in did not finish.");
     if (params.has("code") || params.has("invite"))
       window.history.replaceState(null, "", window.location.pathname);
   }, [variant]);
+
+  async function googleSignIn() {
+    setGoogleBusy(true);
+    setError("");
+    try {
+      if (invitation)
+        sessionStorage.setItem("proofloop-google-invite", invitation);
+      const workspace =
+        document.querySelector<HTMLInputElement>("#account-workspace")?.value;
+      await startGoogle(signup ? "sign-up" : "sign-in", {
+        invitation,
+        workspace,
+      });
+    } catch (failure) {
+      setError((failure as Error).message);
+      setGoogleBusy(false);
+    }
+  }
 
   async function accountSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,20 +107,23 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      await requestWhenReady<Account>(signup ? "/account/signup" : "/account/login", {
-        method: "POST",
-        data: {
-          email: fields.get("email"),
-          password: fields.get("password"),
-          ...(signup
-            ? {
-                name: fields.get("name"),
-                workspace: fields.get("workspace") || "",
-                invitation,
-              }
-            : {}),
+      await requestWhenReady<Account>(
+        signup ? "/account/signup" : "/account/login",
+        {
+          method: "POST",
+          data: {
+            email: fields.get("email"),
+            password: fields.get("password"),
+            ...(signup
+              ? {
+                  name: fields.get("name"),
+                  workspace: fields.get("workspace") || "",
+                  invitation,
+                }
+              : {}),
+          },
         },
-      });
+      );
       router.replace("/workspace");
     } catch (failure) {
       setError((failure as Error).message);
@@ -134,13 +169,13 @@ export function AuthPortal({
     setBusy(true);
     setError("");
     try {
-      const result = await requestWhenReady<{ access: string; session: Session }>(
-        "/check-in/begin",
-        {
-          method: "POST",
-          data: { code: inviteCode },
-        },
-      );
+      const result = await requestWhenReady<{
+        access: string;
+        session: Session;
+      }>("/check-in/begin", {
+        method: "POST",
+        data: { code: inviteCode },
+      });
       const credentials: Credentials = {
         id: result.session.id,
         access: result.access,
@@ -326,6 +361,21 @@ export function AuthPortal({
                   <ArrowRight size={17} />
                 </button>
               </form>
+              {googleAvailable && (
+                <div className="portal-google">
+                  <GoogleButton
+                    disabled={busy || googleBusy}
+                    onClick={() => void googleSignIn()}
+                  >
+                    {googleBusy ? "Opening Google…" : "Continue with Google"}
+                  </GoogleButton>
+                </div>
+              )}
+              {!signup && recoveryAvailable && (
+                <Link className="portal-forgot" href="/forgot-password">
+                  Forgot your password?
+                </Link>
+              )}
               {!signup && (
                 <section
                   className="portal-demo"

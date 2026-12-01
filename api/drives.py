@@ -16,7 +16,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from pydantic import BaseModel, Field
 
-from . import accounts, store
+from . import accounts, notifications, store
 
 router = APIRouter(prefix="/v1")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -259,7 +259,9 @@ def invite_candidate(payload: AssessmentInvitation, request: Request):
         connection.execute(store.sql("INSERT INTO drives (id, workspace_id, name, opens, closes, challenges) VALUES (?, ?, ?, ?, ?, ?)"),
                            (drive_id, user["workspace_id"], challenge["title"], start, end, encoded))
         connection.execute(store.sql("INSERT INTO individual_assessments (drive_id) VALUES (?)"), (drive_id,))
-        add_invite(connection, drive_id, candidate, challenge["id"])
+        code = add_invite(connection, drive_id, candidate, challenge["id"])
+        if not user["demo"]:
+            notifications.schedule_invitation(connection, code, candidate, challenge["title"], start, end, individual=True)
     return drive_view((drive_id, challenge["title"], start, end, encoded), Counter(invited=1))
 
 
@@ -267,6 +269,7 @@ def add_invite(connection, drive_id, candidate, challenge_id):
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
     connection.execute(store.sql("INSERT INTO drive_invites (code, drive_id, candidate, challenge_id) VALUES (?, ?, ?, ?)"),
                        (code, drive_id, json.dumps(candidate), challenge_id))
+    return code
 
 
 @router.post("/drives", status_code=201)
@@ -307,7 +310,11 @@ def create_drive(request, data, name, opens, closes, challenge_ids):
         connection.execute(store.sql("INSERT INTO drives (id, workspace_id, name, opens, closes, challenges) VALUES (?, ?, ?, ?, ?, ?)"),
                            (drive_id, user["workspace_id"], name, start, end, encoded))
         for candidate, challenge_id in zip(roster, assignments):
-            add_invite(connection, drive_id, candidate, challenge_id)
+            code = add_invite(connection, drive_id, candidate, challenge_id)
+            if not user["demo"]:
+                notifications.schedule_invitation(connection, code, candidate, name, start, end)
+        if not user["demo"]:
+            notifications.schedule_summary(connection, user["workspace_id"], drive_id, name, end)
     return drive_view((drive_id, name, start, end, encoded), Counter(invited=len(roster)))
 
 

@@ -1,0 +1,300 @@
+"""Transactional delivery for account, assessment, and placement events."""
+
+import asyncio
+import base64
+import hashlib
+import html
+import io
+import json
+import logging
+import os
+import secrets
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+import qrcode
+
+from . import store
+
+RESEND_URL = "https://api.resend.com/emails"
+logger = logging.getLogger(__name__)
+
+
+def app_origin():
+    origin = os.environ.get("PROOFLOOP_APP_ORIGIN", "http://localhost:3000").rstrip("/")
+    url = urlsplit(origin)
+    if (url.path or url.query or url.fragment or url.username or url.password or not url.hostname
+            or not (url.scheme == "https" or url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))):
+        raise RuntimeError("Set PROOFLOOP_APP_ORIGIN to the canonical site origin.")
+    return origin
+
+
+def mail_mode():
+    sender = os.environ.get("RESEND_FROM", "")
+    if not sender or not os.environ.get("RESEND_API_KEY"):
+        return "disabled"
+    if sender.rstrip(">").casefold().endswith("@resend.dev"):
+        return "test" if os.environ.get("RESEND_TEST_RECIPIENT") else "disabled"
+    return "live"
+
+
+def enqueue(connection, kind, event, recipient, data, due=None, expires=None):
+    if mail_mode() == "disabled" or not recipient:
+        return False
+    if mail_mode() == "test" and recipient.casefold() != os.environ["RESEND_TEST_RECIPIENT"].casefold():
+        return False
+    now = int(time.time())
+    key = hashlib.sha256(f"{kind}:{event}:{recipient}".encode()).hexdigest()
+    return bool(connection.execute(store.sql("""
+        INSERT INTO email_outbox (id, kind, recipient, data, available_at, expires)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+    """), (key, kind, recipient, json.dumps(data), now if due is None else int(due), expires)).rowcount)
+
+
+def schedule_invitation(connection, code, candidate, drive_name, opens, closes, individual=False):
+    return enqueue(connection, "assessment_invite", code, candidate["email"], {
+        "name": candidate["name"], "assessment": drive_name, "code": code, "opens": opens,
+        "closes": closes, "individual": individual,
+    }, due=max(time.time(), opens - 900), expires=closes)
+
+
+def schedule_summary(connection, workspace_id, drive_id, drive_name, due):
+    data = {"drive_id": drive_id, "workspace_id": workspace_id, "assessment": drive_name}
+    for (email,) in connection.execute(store.sql(
+        "SELECT email FROM users WHERE workspace_id = ? AND role IN ('admin', 'evaluator')"
+    ), (workspace_id,)):
+        enqueue(connection, "evaluator_summary", drive_id, email, data, due=due)
+
+
+def assessment_finished(connection, record):
+    if record.get("synthetic") or mail_mode() == "disabled":
+        return
+    invitation = connection.execute(store.sql("""
+        SELECT i.candidate, d.id, d.name, d.workspace_id, a.drive_id
+        FROM drive_invites i JOIN drives d ON d.id = i.drive_id
+        LEFT JOIN individual_assessments a ON a.drive_id = d.id
+        LEFT JOIN demo_workspaces demo ON demo.id = d.workspace_id
+        WHERE i.session_id = ? AND demo.id IS NULL
+    """), (record["id"],)).fetchone()
+    data = {"assessment": record["challenge"]["title"], "expired": record["stage"] == "expired"}
+    if invitation:
+        candidate, drive_id, drive_name, workspace_id, individual = invitation
+        contact = json.loads(candidate)
+        enqueue(connection, "candidate_complete", record["id"], contact["email"], {**data, "name": contact["name"]})
+        if individual:
+            schedule_summary(connection, workspace_id, drive_id, drive_name, time.time())
+        return
+    contact = connection.execute(store.sql("""
+        SELECT u.name, u.email FROM candidate_attempts a JOIN users u ON u.id = a.user_id
+        LEFT JOIN demo_workspaces demo ON demo.id = u.workspace_id
+        WHERE a.session_id = ? AND demo.id IS NULL
+    """), (record["id"],)).fetchone()
+    if contact:
+        name, email = contact
+        enqueue(connection, "candidate_complete", record["id"], email, {**data, "name": name, "account": True})
+
+
+def schedule_time(value):
+    try:
+        zone = ZoneInfo(os.environ.get("PROOFLOOP_EMAIL_TIMEZONE", "Asia/Kolkata"))
+    except ZoneInfoNotFoundError:
+        zone = timezone.utc
+    return datetime.fromtimestamp(value, tz=zone).strftime("%d %b %Y at %H:%M %Z")
+
+
+def qr_attachment(url):
+    buffer = io.BytesIO()
+    qrcode.make(url, box_size=7, border=4).save(buffer, format="PNG")
+    return {"filename": "proofloop-check-in.png", "content": base64.b64encode(buffer.getvalue()).decode(),
+            "content_id": "proofloop-check-in"}
+
+
+def message(kind, data):
+    origin = app_origin()
+    name = data.get("name", "")
+    assessment = data.get("assessment", "")
+    details = []
+    attachment = None
+    if kind == "welcome":
+        subject, tag, title = "Welcome to ProofLoop", "Your account", f"Welcome, {name}"
+        intro = f"Your ProofLoop account is ready. Open {data['workspace']} to get started."
+        link, action = origin + "/workspace", "Open your workspace"
+    elif kind == "team_invite":
+        subject, tag, title = "You’re invited to review assessments", "Team invitation", f"Join {data['workspace']}"
+        intro = f"{name} invited you to join the workspace as an evaluator."
+        link = origin + "/sign-up#invite=" + quote(data["token"], safe="")
+        action = "Accept invitation"
+        details = [("Accept by", schedule_time(data["expires"]))]
+    elif kind == "password_reset":
+        subject, tag, title = "Reset your ProofLoop password", "Account security", "Choose a new password"
+        intro = "This link expires in 30 minutes. If you didn’t ask for a reset, you can ignore this email."
+        link = origin + "/reset-password#token=" + quote(data["token"], safe="")
+        action = "Reset password"
+    elif kind == "assessment_invite":
+        subject, tag, title = f"Your ProofLoop check-in · {assessment}", "Assessment invitation", assessment
+        intro = f"Hi {name}, here’s your private check-in for the assessment. Open the link or scan the QR code during the time window below."
+        link = origin + "/join#code=" + quote(data["code"], safe="")
+        action = "Open candidate check-in"
+        details = [("Opens", schedule_time(data["opens"])), ("Closes", schedule_time(data["closes"])),
+                   ("Access code", data["code"])]
+        attachment = qr_attachment(link)
+    elif kind == "candidate_complete":
+        ended = data["expired"]
+        subject = "Your assessment window has ended" if ended else "Your assessment was submitted"
+        tag, title = "Assessment update", subject
+        intro = (f"Hi {name}, the time window for {assessment} has closed."
+                 if ended else f"Hi {name}, we received your submission for {assessment}. Your hiring team can now review it.")
+        link, action = (origin + "/workspace", "Open your workspace") if data.get("account") else (None, None)
+    elif kind == "evaluator_summary":
+        subject, tag, title = f"Assessment summary · {assessment}", "Evaluator update", assessment
+        intro = "The assessment window has ended or the individual submission is ready for review."
+        counts = data["counts"]
+        details = [("Invited", str(counts["invited"])), ("Submitted", str(counts["complete"])),
+                   ("Timed out", str(counts["expired"])), ("Didn’t start", str(counts["absent"]))]
+        link, action = origin + "/workspace", "Review scorecards"
+    else:
+        raise ValueError("Unknown email template.")
+    return subject, tag, title, intro, details, link, action, attachment
+
+
+def render(kind, data):
+    subject, tag, title, intro, details, link, action, attachment = message(kind, data)
+    escape = html.escape
+    subject = " ".join(subject.split())
+    rows = "".join(
+        f'<tr><td style="padding:8px 0;color:#575766">{escape(label)}</td>'
+        f'<td align="right" style="padding:8px 0;font-weight:600">{escape(value)}</td></tr>'
+        for label, value in details
+    )
+    facts = f'<table role="presentation" width="100%" style="margin:18px 0;border-top:1px solid #dedee7">{rows}</table>' if rows else ""
+    button = (f'<a href="{escape(link, quote=True)}" style="display:inline-block;background:#403acb;color:#fff;'
+              f'text-decoration:none;font-weight:bold;padding:12px 18px;border-radius:8px">{escape(action)}</a>') if link else ""
+    qr = ('<p style="margin:22px 0 0"><img src="cid:proofloop-check-in" width="156" height="156" '
+          'alt="Candidate check-in QR code"></p>') if attachment else ""
+    body = f"""<!doctype html><html lang="en"><body style="margin:0;background:#faf9f6;color:#171728;font-family:Arial,sans-serif">
+<table role="presentation" width="100%" style="background:#faf9f6"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:570px;background:#fff;border:1px solid #dedee7;border-radius:16px">
+<tr><td style="padding:18px 24px;background:#1b1b32;color:#fff;font-size:22px;font-weight:bold;border-radius:15px 15px 0 0">ProofLoop<span style="color:#e4fb9d">.</span></td></tr>
+<tr><td style="padding:24px;line-height:1.55"><p style="margin:0;color:#403acb;font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px">{escape(tag)}</p>
+<h1 style="margin:8px 0 10px;font-size:27px;line-height:1.2">{escape(title)}</h1>
+<p style="margin:0 0 18px;color:#575766">{escape(intro)}</p>{facts}{button}{qr}</td></tr>
+<tr><td style="padding:15px 24px;border-top:1px solid #dedee7;color:#575766;font-size:12px">ProofLoop · AI-assisted coding assessments</td></tr></table>
+</td></tr></table></body></html>"""
+    text = "\n".join([title, "", intro, "", *(f"{label}: {value}" for label, value in details),
+                      *((action + ": " + link,) if link else ())])
+    return {"subject": subject, "html": body, "text": text, **({"attachments": [attachment]} if attachment else {})}
+
+
+def summary_payload(job, data):
+    with store.db() as connection:
+        member = connection.execute(store.sql("""
+            SELECT 1 FROM users WHERE workspace_id = ? AND email = ? AND role IN ('admin', 'evaluator')
+        """), (data["workspace_id"], job["recipient"])).fetchone()
+        if not member:
+            return None
+        rows = connection.execute(store.sql("""
+            SELECT s.data FROM drive_invites i LEFT JOIN sessions s ON i.session_id = s.id
+            WHERE i.drive_id = ?
+        """), (data["drive_id"],)).fetchall()
+    counts = Counter(invited=len(rows))
+    for (encoded,) in rows:
+        if not encoded:
+            counts["absent"] += 1
+            continue
+        record = json.loads(encoded)
+        operation = record.get("operation")
+        if record["stage"] in ("build", "debug") and operation and operation["until"] > time.time():
+            return False
+        counts["complete" if record["stage"] == "complete" else "expired"] += 1
+    return {**data, "counts": counts}
+
+
+def claim(now):
+    lease = secrets.token_hex(16)
+    with store.db() as connection:
+        row = connection.execute(store.sql("""
+            UPDATE email_outbox SET claim_id = ?, claim_until = ?, attempts = attempts + 1
+            WHERE id = (SELECT id FROM email_outbox WHERE status = 'pending'
+                        AND available_at <= ? AND claim_until <= ? ORDER BY available_at, id LIMIT 1)
+              AND status = 'pending' AND claim_until <= ?
+            RETURNING id, kind, recipient, data, expires, attempts
+        """), (lease, now + 120, now, now, now)).fetchone()
+    if not row:
+        return None
+    return dict(zip(("id", "kind", "recipient", "data", "expires", "attempts"), row), lease=lease)
+
+
+def settle(job, status, event=None, retry=0):
+    with store.db() as connection:
+        connection.execute(store.sql("""
+            UPDATE email_outbox SET status = ?, available_at = ?, claim_until = 0,
+                provider_id = ?, data = CASE WHEN ? = 'pending' THEN data ELSE '{}' END
+            WHERE id = ? AND claim_id = ?
+        """), (status, int(time.time()) + retry, event, status, job["id"], job["lease"]))
+
+
+def drain(limit=24):
+    mode = mail_mode()
+    if mode == "disabled":
+        return 0
+    handled = 0
+    with httpx.Client(timeout=7) as client:
+        for _ in range(limit):
+            job = claim(int(time.time()))
+            if not job:
+                break
+            handled += 1
+            if ((job["expires"] is not None and job["expires"] <= time.time())
+                    or mode == "test" and job["recipient"].casefold() != os.environ["RESEND_TEST_RECIPIENT"].casefold()):
+                settle(job, "skipped")
+                continue
+            try:
+                data = json.loads(job["data"])
+                if job["kind"] == "evaluator_summary":
+                    data = summary_payload(job, data)
+                    if data is None:
+                        settle(job, "skipped")
+                        continue
+                    if data is False:
+                        settle(job, "pending", retry=60)
+                        continue
+                elif job["kind"] in ("team_invite", "password_reset"):
+                    token_hash = hashlib.sha256(data["token"].encode()).hexdigest()
+                    now = int(time.time())
+                    with store.db() as connection:
+                        query = ("SELECT 1 FROM team_invitations WHERE token = ? AND claimed = 0 AND expires > ?"
+                                 if job["kind"] == "team_invite" else "SELECT 1 FROM password_resets WHERE token = ? AND expires > ?")
+                        available = connection.execute(store.sql(query), (token_hash, now)).fetchone()
+                    if not available:
+                        settle(job, "skipped")
+                        continue
+                result = client.post(RESEND_URL, headers={
+                    "Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+                    "Idempotency-Key": "proofloop/" + job["id"],
+                }, json={"from": os.environ["RESEND_FROM"], "to": [job["recipient"]], **render(job["kind"], data)})
+                if result.is_success:
+                    settle(job, "sent", result.json().get("id"))
+                elif result.status_code in (408, 409, 429) or result.status_code >= 500:
+                    backoff = min(3600, 30 * 2 ** min(job["attempts"], 7))
+                    settle(job, "pending", f"http-{result.status_code}", backoff)
+                    if result.status_code == 429:
+                        break
+                else:
+                    settle(job, "failed", f"http-{result.status_code}")
+                time.sleep(0.45)
+            except (httpx.HTTPError, ValueError):
+                settle(job, "pending", "delivery-error", min(3600, 30 * 2 ** min(job["attempts"], 7)))
+    return handled
+
+
+async def worker():
+    while True:
+        try:
+            await asyncio.to_thread(drain)
+        except Exception as error:
+            logger.warning("Notification worker encountered %s", type(error).__name__)
+        await asyncio.sleep(15)

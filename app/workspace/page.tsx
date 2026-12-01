@@ -74,7 +74,11 @@ export default function WorkspacePage() {
         const account = await request<Account>("/account");
         if (active) {
           setUser(account);
-          setTab(tabsByRole[account.role][0]);
+          setTab(
+            window.location.hash === "#profile"
+              ? "profile"
+              : tabsByRole[account.role][0],
+          );
           setError("");
         }
       } catch (failure) {
@@ -212,6 +216,7 @@ export default function WorkspacePage() {
           )}
           {administrator && tab === "drives" && (
             <PlacementDrives
+              emailMode={user.email_mode}
               onReview={(id, title) => {
                 setReview({ id, title });
                 setTab("scorecards");
@@ -292,6 +297,7 @@ function Team() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [invitation, setInvitation] = useState("");
+  const [emailQueued, setEmailQueued] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -306,15 +312,20 @@ function Team() {
     setBusy(true);
     setError("");
     setInvitation("");
+    setEmailQueued(false);
     setCopied(false);
     try {
-      const result = await request<{ token: string }>("/team/invitations", {
-        method: "POST",
-        data: { email: fields.get("email") },
-      });
+      const result = await request<{ token: string; email_queued?: boolean }>(
+        "/team/invitations",
+        {
+          method: "POST",
+          data: { email: fields.get("email") },
+        },
+      );
       setInvitation(
         location.origin + "/sign-up#invite=" + encodeURIComponent(result.token),
       );
+      setEmailQueued(Boolean(result.email_queued));
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -396,7 +407,9 @@ function Team() {
             {invitation && (
               <div className="team-invite">
                 <label>
-                  Send this one-time link. It expires in seven days.
+                  {emailQueued
+                    ? "Email queued. This link expires in seven days."
+                    : "Share this one-time link. It expires in seven days."}
                   <input
                     readOnly
                     value={invitation}

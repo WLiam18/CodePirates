@@ -17,21 +17,30 @@ let starting: Promise<Host> | undefined;
 let cached: Host | undefined;
 
 async function ensureSandbox(release: string, token: string): Promise<Host> {
-  const sandbox = await Sandbox.getOrCreate({
+  const options = {
     name: sandboxName,
     persistent: true,
     ports: [port],
     resources: { vcpus: 1 },
     timeout: 15 * 60 * 1000,
-  });
-  const baseUrl = sandbox.domain(port);
+  };
+  let sandbox = await Sandbox.getOrCreate(options);
+  let baseUrl = sandbox.domain(port);
   const probe = await fetch(baseUrl + "/health", {
     headers: { "X-ProofLoop-Proxy": token },
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(3500),
   }).catch(() => undefined);
-  if (!probe?.ok) {
+  const current = probe?.ok
+    ? await probe.json().catch(() => undefined)
+    : undefined;
+  if (current?.release && current.release !== release) {
+    await sandbox.stop();
+    sandbox = await Sandbox.getOrCreate(options);
+    baseUrl = sandbox.domain(port);
+  }
+  if (current?.release !== release) {
     await sandbox.runCommand({
       cmd: "flock",
       args: ["-n", "/tmp/proofloop-api.lock", "bash", "-c", bootCommand],
@@ -47,6 +56,19 @@ async function ensureSandbox(release: string, token: string): Promise<Host> {
         ADMIN_ACCESS_KEY: process.env.ADMIN_ACCESS_KEY || "",
         EVALUATOR_ACCESS_KEY: process.env.EVALUATOR_ACCESS_KEY || "",
         GROQ_API_KEY: process.env.GROQ_API_KEY || "",
+        DATABASE_URL: process.env.DATABASE_URL || "",
+        PROOFLOOP_IMPORT_SQLITE: process.env.PROOFLOOP_IMPORT_SQLITE || "",
+        PROOFLOOP_APP_ORIGIN:
+          process.env.PROOFLOOP_APP_ORIGIN ||
+          "https://proofloop-assessments.vercel.app",
+        PROOFLOOP_CRON_SECRET: process.env.PROOFLOOP_CRON_SECRET || "",
+        GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
+        GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",
+        RESEND_API_KEY: process.env.RESEND_API_KEY || "",
+        RESEND_FROM: process.env.RESEND_FROM || "",
+        RESEND_TEST_RECIPIENT: process.env.RESEND_TEST_RECIPIENT || "",
+        PROOFLOOP_EMAIL_TIMEZONE:
+          process.env.PROOFLOOP_EMAIL_TIMEZONE || "Asia/Kolkata",
       },
       detached: true,
     });

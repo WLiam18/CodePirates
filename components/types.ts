@@ -164,6 +164,9 @@ export type Account = {
   workspace: string;
   avatar?: AvatarId | null;
   demo?: boolean;
+  google_available?: boolean;
+  google_connected?: boolean;
+  email_mode?: "disabled" | "test" | "live";
 };
 export const roleLabel = {
   admin: "Administrator",

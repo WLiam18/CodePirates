@@ -1638,3 +1638,43 @@
   .library-race { flex-wrap: wrap; }
   .library-race a { margin-left: 55px; }
 }
+
+.portal-google {
+  margin-top: 10px;
+}
+.portal-google .studio-btn {
+  width: 100%;
+  min-height: 44px;
+}
+.portal-forgot {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 0.9rem;
+}
+.profile-google {
+  margin-top: 18px;
+}
+.profile-google > p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--good);
+}
+.recovery-page {
+  min-height: 100vh;
+}
+.recovery-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding-block: 22px;
+}
+.recovery-form {
+  width: min(460px, calc(100% - 32px));
+  margin: clamp(24px, 10vh, 90px) auto 0;
+  padding: clamp(18px, 4vw, 30px);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--white);
+}

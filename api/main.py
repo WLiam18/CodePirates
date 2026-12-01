@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import copy
 import hmac
@@ -10,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import accounts, drives, grading, intelligence, races, runner, store
+from . import accounts, drives, google_login, grading, intelligence, notifications, races, runner, store
 from .catalog import COMMON_RUBRIC
 
 def identifier():
@@ -71,8 +72,8 @@ def view(record, evaluator=False):
 def counts(results):
     return {"passed": sum(row["passed"] for row in results), "total": len(results)}
 
-def save(record):
-    if not store.save_session(record):
+def save(record, notify_completion=False):
+    if not store.save_session(record, notify_completion=notify_completion):
         raise HTTPException(409, "The session changed in another request. Refresh and retry.")
 
 def session(key, access, request):
@@ -97,7 +98,7 @@ def expire(record):
             record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
             record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
         event(record, "Session expired")
-        if not store.save_session(record):
+        if not store.save_session(record, notify_completion=True):
             return expire(lookup("sessions", record["id"]))
     return record
 
@@ -227,11 +228,19 @@ class Adjustment(BaseModel):
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
-    store.initialize()
-    yield
+    await asyncio.to_thread(store.startup)
+    mail_worker = asyncio.create_task(notifications.worker()) if notifications.mail_mode() != "disabled" else None
+    try:
+        yield
+    finally:
+        if mail_worker:
+            mail_worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await mail_worker
 
 app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
 app.include_router(accounts.router)
+app.include_router(google_login.router)
 app.include_router(drives.router)
 app.include_router(races.router)
 
@@ -253,7 +262,16 @@ GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
 def health():
     runner_name = "Vercel Sandbox" if os.getenv("PROOFLOOP_RUNNER_URL") else "Judge0" if os.getenv("JUDGE0_URL") else "Docker"
     return {"status": "ok", "model": intelligence.MODEL, "provider_configured": bool(os.getenv("GROQ_API_KEY")),
-            "runner": runner_name, "release": os.getenv("PROOFLOOP_RELEASE")}
+            "runner": runner_name, "release": os.getenv("PROOFLOOP_RELEASE"),
+            "database": "postgres" if store.DATABASE_URL else "sqlite"}
+
+
+@app.post("/v1/internal/notifications")
+def dispatch_notifications(request: Request):
+    secret = os.getenv("PROOFLOOP_CRON_SECRET", "")
+    if not secret or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + secret):
+        raise HTTPException(401, "Scheduler authentication required.")
+    return {"processed": notifications.drain()}
 
 @app.get("/v1/challenges")
 def challenges():
@@ -494,7 +512,7 @@ def submit(key: str, request: Request, final: bool = False, access: CandidateKey
         record["graded_turn_count"] = len(record["turns"])
         event(record, "Assessment completed")
     record["operation"] = None
-    save(record)
+    save(record, notify_completion=record["stage"] == "complete")
     return view(record)
 
 @app.get("/v1/evaluation")

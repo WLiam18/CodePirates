@@ -1,0 +1,174 @@
+import base64
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from api import accounts, google_login, notifications, store
+from api.main import app, initial
+from api.catalog import TEMPLATES
+from test_placement import iso, xlsx
+
+
+class IdentityAndMailTests(unittest.TestCase):
+    password = "passwords-are-long"
+    owner_email = "owner@example.test"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        database = patch.multiple(store, SQLITE_PATH=Path(temp.name) / "accounts.sqlite", DATABASE_URL="")
+        database.start()
+        self.addCleanup(database.stop)
+        env = patch.dict(os.environ, {
+            "GOOGLE_CLIENT_ID": "client.tests.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET": "synthetic-only",
+            "PROOFLOOP_APP_ORIGIN": "https://proofloop.example",
+            "PROOFLOOP_PROXY_TOKEN": "",
+            "RESEND_API_KEY": "synthetic-only",
+            "RESEND_FROM": "ProofLoop <hello@proofloop.example>",
+            "PROOFLOOP_CRON_SECRET": "synthetic-cron",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        store.initialize()
+
+    def client(self):
+        client = TestClient(app, base_url="https://proofloop.example")
+        self.addCleanup(client.close)
+        return client
+
+    def signup(self, client, email):
+        result = client.post("/v1/account/signup", json={
+            "email": email, "password": self.password, "name": "Sample Owner", "workspace": "Hiring Lab",
+        })
+        self.assertEqual(result.status_code, 201, result.text)
+        return result.json()
+
+    def callback(self, client, mode, subject, email, invitation=""):
+        start = client.post("/v1/account/google/start", json={
+            "mode": mode, "workspace": "Hiring Lab", "invitation": invitation,
+        })
+        self.assertEqual(start.status_code, 200, start.text)
+        url = urlsplit(start.json()["url"])
+        self.assertEqual(url.netloc, "accounts.google.com")
+        query = parse_qs(url.query)
+        state = query["state"][0]
+        self.assertEqual(query["redirect_uri"], ["https://proofloop.example/api/auth/callback/google"])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertTrue(query["nonce"])
+        self.assertIn("HttpOnly", start.headers["set-cookie"])
+        self.assertIn("Path=/api/auth/callback/google", start.headers["set-cookie"])
+        client.cookies.set(google_login.FLOW_COOKIE, state, path="/v1/auth/callback/google")
+        with patch.object(google_login, "verify", return_value=(subject, email, "Google User")) as verify:
+            response = client.get("/v1/auth/callback/google", params={"state": state, "code": "synthetic-code"}, follow_redirects=False)
+            verify.assert_called_once()
+        replay = client.get("/v1/auth/callback/google", params={"state": state, "code": "synthetic-code"}, follow_redirects=False)
+        self.assertIn("cancelled", replay.headers["location"])
+        return response
+
+    def jobs(self):
+        with store.db() as connection:
+            return [(kind, recipient, json.loads(data), due, status) for kind, recipient, data, due, status in connection.execute(
+                "SELECT kind, recipient, data, available_at, status FROM email_outbox ORDER BY available_at, id")]
+
+    def test_google_signup_login_invite_and_safe_linking(self):
+        owner = self.client()
+        account = self.signup(owner, self.owner_email)
+        unfamiliar = self.client()
+        self.assertIn("existing_account", self.callback(unfamiliar, "sign-in", "owner-subject", self.owner_email).headers["location"])
+        self.assertEqual(unfamiliar.get("/v1/account").status_code, 401)
+        self.assertIn("link_mismatch", self.callback(owner, "link", "other", "other@example.test").headers["location"])
+        result = self.callback(owner, "link", "owner-subject", self.owner_email)
+        self.assertEqual(result.headers["location"], "/workspace?google=connected#profile")
+        self.assertTrue(owner.get("/v1/account").json()["google_connected"])
+        signed_in = self.client()
+        self.assertEqual(self.callback(signed_in, "sign-in", "owner-subject", self.owner_email).headers["location"], "/workspace")
+        self.assertEqual(signed_in.get("/v1/account").json()["id"], account["id"])
+
+        inv = owner.post("/v1/team/invitations", json={"email": "reviewer@example.test"}).json()
+        self.assertTrue(inv["email_queued"])
+        wrong = self.client()
+        self.assertIn("bad_invite", self.callback(wrong, "sign-up", "wrong-subject", "wrong@example.test", inv["token"]).headers["location"])
+        self.assertEqual(wrong.get("/v1/account").status_code, 401)
+        reviewer = self.client()
+        self.assertEqual(self.callback(reviewer, "sign-up", "reviewer-subject", "reviewer@example.test", inv["token"]).headers["location"], "/workspace")
+        details = reviewer.get("/v1/account").json()
+        self.assertEqual((details["role"], details["workspace_id"]), ("evaluator", account["workspace_id"]))
+        self.assertEqual(reviewer.post("/v1/account/login", json={"email": details["email"], "password": self.password}).status_code, 401)
+        self.assertEqual(sorted(row[0] for row in self.jobs()), ["team_invite", "welcome", "welcome"])
+
+    def test_google_rejects_unbound_callback(self):
+        client = self.client()
+        start = client.post("/v1/account/google/start", json={"mode": "sign-up"}).json()
+        state = parse_qs(urlsplit(start["url"]).query)["state"][0]
+        with patch.object(google_login, "verify") as verify:
+            response = client.get("/v1/auth/callback/google", params={"state": state, "code": "x"}, follow_redirects=False)
+        verify.assert_not_called()
+        self.assertIn("cancelled", response.headers["location"])
+        self.assertEqual(client.get("/v1/account").status_code, 401)
+
+    def test_password_reset_rotates_sessions_and_tokens(self):
+        owner, recovery = self.client(), self.client()
+        self.signup(owner, self.owner_email)
+        for email in ("not-an-account@example.test", self.owner_email):
+            response = recovery.post("/v1/account/password/forgot", json={"email": email})
+            self.assertEqual((response.status_code, response.json()), (202, {"ok": True}))
+        token = next(row[2]["token"] for row in self.jobs() if row[0] == "password_reset")
+        payload = {"token": token, "password": "my-new-password-123"}
+        self.assertEqual(recovery.post("/v1/account/password/reset", json=payload).status_code, 200)
+        self.assertEqual(owner.get("/v1/account").status_code, 401)
+        self.assertEqual(recovery.post("/v1/account/password/reset", json=payload).status_code, 400)
+        self.assertEqual(recovery.get("/v1/account").json()["email"], self.owner_email)
+
+    def test_drive_queues_qr_near_check_in_and_deduplicates_receipts(self):
+        owner = self.client()
+        self.signup(owner, self.owner_email)
+        now = int(time.time())
+        opens, closes = now + 3600, now + 7200
+        drive = owner.post("/v1/drives", data={"name": "Engineering & QA", "opens": iso(opens),
+                           "closes": iso(closes), "challenge_ids": ["retry-scheduler"]},
+                           files={"file": xlsx([("<Candidate>", "candidate@example.test", "", "")])})
+        self.assertEqual(drive.status_code, 201, drive.text)
+        drive_id = drive.json()["id"]
+        invitation = next(row for row in self.jobs() if row[0] == "assessment_invite")
+        self.assertEqual(invitation[3], opens - 900)
+        self.assertEqual(next(row for row in self.jobs() if row[0] == "evaluator_summary")[3], closes)
+        email = notifications.render(invitation[0], invitation[2])
+        self.assertIn("Engineering &amp; QA", email["html"])
+        self.assertIn("&lt;Candidate&gt;", email["html"])
+        self.assertIn("/join#code=", email["text"])
+        self.assertTrue(base64.b64decode(email["attachments"][0]["content"]).startswith(b"\x89PNG"))
+        self.assertIn("cid:" + email["attachments"][0]["content_id"], email["html"])
+
+        record = initial(TEMPLATES[0], "<Candidate>")
+        store.create_session(record)
+        record["stage"] = "complete"
+        with store.db() as connection:
+            connection.execute("UPDATE drive_invites SET session_id = ? WHERE drive_id = ?", (record["id"], drive_id))
+        self.assertTrue(store.save_session(record, notify_completion=True))
+        self.assertTrue(store.save_session(record, notify_completion=True))
+        self.assertEqual(sum(row[0] == "candidate_complete" for row in self.jobs()), 1)
+        self.assertEqual(self.client().post("/v1/internal/notifications").status_code, 401)
+
+    def test_resend_scope_due_jobs_and_idempotency(self):
+        with patch.dict(os.environ, {"RESEND_FROM": "ProofLoop <onboarding@resend.dev>", "RESEND_TEST_RECIPIENT": self.owner_email}):
+            self.signup(self.client(), self.owner_email)
+            self.signup(self.client(), "outside@example.test")
+            self.assertEqual(len(self.jobs()), 1)
+            delivered = []
+            live_client = httpx.Client
+            transport = httpx.MockTransport(lambda req: delivered.append(req) or httpx.Response(200, json={"id": "synthetic-delivery"}))
+            with patch.object(notifications.httpx, "Client", side_effect=lambda **kwargs: live_client(transport=transport, **kwargs)):
+                self.assertEqual(notifications.drain(), 1)
+                self.assertEqual(notifications.drain(), 0)
+            self.assertEqual(json.loads(delivered[0].content)["to"], [self.owner_email])
+            self.assertEqual(len(delivered[0].headers["idempotency-key"]), len("proofloop/") + 64)
+            self.assertEqual(self.jobs()[0][4], "sent")
