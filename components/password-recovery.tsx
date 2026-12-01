@@ -10,10 +10,12 @@ import { ErrorBox } from "./ui";
 export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
   const [token, setToken] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
   const [requested, setRequested] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setReady(true);
     if (!reset) return;
     const value = new URLSearchParams(window.location.hash.slice(1)).get(
       "token",
@@ -73,7 +75,7 @@ export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
             <Link href="/forgot-password">Request a new link</Link>.
           </p>
         ) : (
-          <form onSubmit={submit}>
+          <form method="post" onSubmit={submit}>
             {reset ? (
               <>
                 <label htmlFor="reset-password">New password</label>
@@ -114,7 +116,7 @@ export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
             <ErrorBox error={error} />
             <button
               className="studio-btn accent portal-submit"
-              disabled={busy || (reset && !token)}
+              disabled={busy || !ready || (reset && !token)}
             >
               {busy
                 ? "Please wait…"

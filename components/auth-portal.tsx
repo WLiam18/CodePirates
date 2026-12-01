@@ -65,6 +65,7 @@ export function AuthPortal({
   const [inviteCode, setInviteCode] = useState("");
   const [checked, setChecked] = useState<CheckIn>();
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -82,6 +83,7 @@ export function AuthPortal({
     }
     if (google)
       setError(googleMessages[google] ?? "Google sign-in did not finish.");
+    setReady(true);
   }, [variant]);
 
   function destination() {
@@ -230,7 +232,7 @@ export function AuthPortal({
           </p>
           {join ? (
             <>
-              <form onSubmit={check}>
+              <form method="post" onSubmit={check}>
                 <label htmlFor="checkin-code">Access code</label>
                 <input
                   id="checkin-code"
@@ -251,7 +253,7 @@ export function AuthPortal({
                 {!checked || checked.status !== "open" ? (
                   <button
                     className="studio-btn accent portal-submit"
-                    disabled={busy}
+                    disabled={busy || !ready}
                   >
                     {busy
                       ? "Checking…"
@@ -304,7 +306,7 @@ export function AuthPortal({
             </>
           ) : (
             <>
-              <form onSubmit={accountSubmit}>
+              <form method="post" onSubmit={accountSubmit}>
                 {signup && (
                   <>
                     <label htmlFor="account-name">Full name</label>
@@ -355,7 +357,7 @@ export function AuthPortal({
                 <ErrorBox error={error} />
                 <button
                   className="studio-btn accent portal-submit"
-                  disabled={busy}
+                  disabled={busy || !ready}
                 >
                   {busy
                     ? "Please wait…"
@@ -370,7 +372,7 @@ export function AuthPortal({
               {googleAvailable && (
                 <div className="portal-google">
                   <GoogleButton
-                    disabled={busy || googleBusy}
+                    disabled={busy || googleBusy || !ready}
                     onClick={() => void googleSignIn()}
                   >
                     {googleBusy ? "Opening Google…" : "Continue with Google"}
@@ -397,7 +399,7 @@ export function AuthPortal({
                           key={account.role}
                           type="button"
                           className="studio-btn quiet"
-                          disabled={busy}
+                          disabled={busy || !ready}
                           onClick={() => void startDemo(account.email)}
                         >
                           <Icon size={16} />

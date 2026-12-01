@@ -444,7 +444,7 @@
   gap: 4px;
   margin-top: 16px;
 }
-.dash-sidebar nav button,
+.dash-sidebar nav a,
 .dash-sidebar-footer > a {
   display: flex;
   align-items: center;
@@ -459,11 +459,11 @@
   font-size: 14px;
   text-align: left;
 }
-.dash-sidebar nav button:hover,
+.dash-sidebar nav a:hover,
 .dash-sidebar-footer > a:hover {
   background: #f3f1fc;
 }
-.dash-sidebar nav button[aria-current] {
+.dash-sidebar nav a[aria-current] {
   background: var(--studio-lavender);
   color: var(--studio-accent-dark);
   font-weight: 600;
@@ -1006,11 +1006,11 @@
     flex-wrap: wrap;
     margin-top: 0;
   }
-  .dash-sidebar nav button {
+  .dash-sidebar nav a {
     min-height: 34px;
     font-size: 12px;
   }
-  .dash-sidebar nav button svg {
+  .dash-sidebar nav a svg {
     width: 14px;
   }
   .dash-identity {

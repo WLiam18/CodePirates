@@ -129,14 +129,19 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
           {navigation
             .filter((item) => allowedTabs.includes(item.id))
             .map(({ id, icon: Icon, label }) => (
-              <button
+              <Link
                 key={id}
+                href={workspacePath(id)}
+                prefetch={false}
                 aria-current={tab === id ? "page" : undefined}
-                onClick={() => show(id)}
+                onNavigate={(event) => {
+                  event.preventDefault();
+                  show(id);
+                }}
               >
                 <Icon size={18} />
                 {label}
-              </button>
+              </Link>
             ))}
         </nav>
         <div className="dash-sidebar-footer">
