@@ -94,7 +94,7 @@ traffic are subject to the team's free-tier limits and users may see a startup
 delay when the Sandbox wakes. Use the external API, database, and runner
 configuration above for production data.
 
-The hosted race service runs in its own small Mumbai Sandbox near the shared Supabase database. It loads the race API and room data without loading the assessment model. The assessment API handles races while the regional service warms up.
+The hosted race service runs in its own small Mumbai Sandbox near the shared Supabase database. It can start from a fresh Sandbox because room data and history live in PostgreSQL. The assessment API handles races while the regional service warms up.
 
 Set `PROOFLOOP_VERCEL_SANDBOX=1`, `PROOFLOOP_PROXY_TOKEN`,
 `ADMIN_ACCESS_KEY`, and `EVALUATOR_ACCESS_KEY` as server environment variables.

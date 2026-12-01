@@ -27,7 +27,7 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
   const options = {
     name: races ? raceName : assessmentName,
     ...(races ? { region: raceRegion } : {}),
-    persistent: true,
+    persistent: !races,
     ports: [port],
     resources: { vcpus: 1 },
     timeout: 15 * 60 * 1000,
