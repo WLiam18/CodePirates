@@ -2,6 +2,7 @@ import { Sandbox } from "@vercel/sandbox";
 
 const port = 8765;
 const sandboxName = "proofloop-assessment-api";
+const sandboxRegion = "bom1";
 const repository = "https://github.com/WLiam18/CodePirates.git";
 
 const bootCommand =
@@ -19,12 +20,18 @@ let cached: Host | undefined;
 async function ensureSandbox(release: string, token: string): Promise<Host> {
   const options = {
     name: sandboxName,
+    region: sandboxRegion,
     persistent: true,
     ports: [port],
     resources: { vcpus: 1 },
     timeout: 15 * 60 * 1000,
   };
   let sandbox = await Sandbox.getOrCreate(options);
+  if (sandbox.region !== sandboxRegion) {
+    await sandbox.update({ region: sandboxRegion });
+    await sandbox.stop();
+    sandbox = await Sandbox.getOrCreate(options);
+  }
   let baseUrl = sandbox.domain(port);
   const probe = await fetch(baseUrl + "/health", {
     headers: { "X-ProofLoop-Proxy": token },

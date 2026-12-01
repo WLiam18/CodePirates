@@ -94,6 +94,8 @@ traffic are subject to the team's free-tier limits and users may see a startup
 delay when the Sandbox wakes. Use the external API, database, and runner
 configuration above for production data.
 
+ProofLoop's hosted API and Vercel functions run in Mumbai, near the application's Supabase database. If you host this on a different database region, update both the Vercel function region and the named Sandbox region to match.
+
 Set `PROOFLOOP_VERCEL_SANDBOX=1`, `PROOFLOOP_PROXY_TOKEN`,
 `ADMIN_ACCESS_KEY`, and `EVALUATOR_ACCESS_KEY` as server environment variables.
 If deploying via uploaded files, set `PROOFLOOP_SOURCE_SHA` to the commit
