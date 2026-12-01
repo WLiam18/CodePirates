@@ -19,7 +19,7 @@ export const googleMessages: Record<string, string> = {
 
 export async function startGoogle(
   mode: "sign-in" | "sign-up" | "link",
-  options?: { invitation?: string; workspace?: string },
+  options?: { invitation?: string; workspace?: string; next?: string },
 ) {
   const result = await requestWhenReady<{ url: string }>(
     "/account/google/start",

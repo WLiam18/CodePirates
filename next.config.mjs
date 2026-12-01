@@ -7,12 +7,26 @@ const nextConfig = {
       {
         source: "/",
         has: [{ type: "query", key: "challenge" }],
-        destination: "/practice",
+        destination: "/assessments",
+        permanent: false,
+      },
+      {
+        source: "/practice",
+        has: [{ type: "query", key: "challenge" }],
+        destination: "/assessments",
         permanent: false,
       },
     ];
   },
   async headers() {
+    const staticAssets = [
+      "/home/:asset",
+      "/doodles/:asset",
+      "/avatars/:asset",
+      "/labs/:asset(.*\\.webp)",
+      "/game/solstice/:asset",
+      "/monaco/vs/:asset*",
+    ];
     return [
       {
         source: "/:path*",
@@ -21,6 +35,10 @@ const nextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      ...staticAssets.map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+      })),
     ];
   },
 };

@@ -52,9 +52,9 @@ class IdentityAndMailTests(unittest.TestCase):
         self.assertEqual(result.status_code, 201, result.text)
         return result.json()
 
-    def callback(self, client, mode, subject, email, invitation=""):
+    def callback(self, client, mode, subject, email, invitation="", next_path=""):
         start = client.post("/v1/account/google/start", json={
-            "mode": mode, "workspace": "Hiring Lab", "invitation": invitation,
+            "mode": mode, "workspace": "Hiring Lab", "invitation": invitation, "next": next_path,
         })
         self.assertEqual(start.status_code, 200, start.text)
         url = urlsplit(start.json()["url"])
@@ -92,6 +92,11 @@ class IdentityAndMailTests(unittest.TestCase):
         signed_in = self.client()
         self.assertEqual(self.callback(signed_in, "sign-in", "owner-subject", self.owner_email).headers["location"], "/workspace")
         self.assertEqual(signed_in.get("/v1/account").json()["id"], account["id"])
+        resumed = "/practice?account=1&id=" + "a" * 32
+        self.assertEqual(self.callback(self.client(), "sign-in", "owner-subject", self.owner_email,
+                                       next_path=resumed).headers["location"], resumed)
+        self.assertEqual(self.callback(self.client(), "sign-in", "owner-subject", self.owner_email,
+                                       next_path="https://outside.example").headers["location"], "/workspace")
 
         inv = owner.post("/v1/team/invitations", json={"email": "reviewer@example.test"}).json()
         self.assertTrue(inv["email_queued"])

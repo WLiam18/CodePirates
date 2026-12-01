@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { assessmentHost, clearAssessmentHost } from "./assessment-host";
+import { accountDestination } from "./workspace-routes";
 
 export async function forwardAssessment(
   request: NextRequest,
@@ -100,7 +101,8 @@ export async function forwardAssessment(
       const destination = response.headers.get("location");
       if (
         !destination ||
-        !/^\/(sign-in|sign-up|workspace)(\?|#|$)/.test(destination)
+        (!/^\/(sign-in|sign-up|workspace)(\?|#|$)/.test(destination) &&
+          accountDestination(destination) !== destination)
       ) {
         return Response.json(
           { detail: "Invalid sign-in destination." },

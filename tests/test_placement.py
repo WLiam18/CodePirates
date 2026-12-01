@@ -216,6 +216,11 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(len(ids), 1)
         sid, = ids
         headers = {"X-Session-Key": attempts[0]["access"]}
+        attempt_link = "/v1/candidate/attempts/" + sid
+        self.assertEqual(browser.get(attempt_link).json()["session"]["id"], sid)
+        self.assertEqual(self.client().get(attempt_link).status_code, 401)
+        sign_in(another_browser, "candidate")
+        self.assertEqual(another_browser.get(attempt_link).status_code, 404)
         self.assertEqual(browser.get("/v1/sessions/"+sid, headers=headers).status_code, 200)
         self.assertEqual(self.client().get("/v1/sessions/"+sid, headers=headers).status_code, 404)
 

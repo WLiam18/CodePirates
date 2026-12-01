@@ -233,23 +233,9 @@ body:has(.labs-site) {
   display: block;
   min-width: 0;
   width: 100%;
+  height: auto;
   aspect-ratio: 1;
-  background: url("/labs/doodles.webp") no-repeat var(--labs-art-x, 0%)
-    var(--labs-art-y, 0%) / 300% 200%;
   pointer-events: none;
-}
-.labs-site [data-art="1"],
-.labs-site [data-art="4"] {
-  --labs-art-x: 50%;
-}
-.labs-site [data-art="2"],
-.labs-site [data-art="5"] {
-  --labs-art-x: 100%;
-}
-.labs-site [data-art="3"],
-.labs-site [data-art="4"],
-.labs-site [data-art="5"] {
-  --labs-art-y: 100%;
 }
 
 .labs-practice {

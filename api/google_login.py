@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from functools import partial
@@ -30,6 +31,16 @@ class StartGoogle(BaseModel):
     mode: Literal["sign-in", "sign-up", "link"]
     workspace: str = Field(default="", max_length=100)
     invitation: str = Field(default="", max_length=100)
+    next: str = Field(default="", max_length=128)
+
+
+def return_path(value):
+    if isinstance(value, str) and re.fullmatch(
+        r"/workspace(?:\?view=(?:assessments|candidate|challenges|scorecards|drives|team|profile)(?:&drive=[a-f0-9]{32})?)?"
+        r"|/practice\?account=1&id=[a-f0-9]{32}", value
+    ):
+        return value
+    return "/workspace"
 
 
 def is_secure(request):
@@ -55,6 +66,7 @@ def start(payload: StartGoogle, request: Request, response: Response):
         "mode": payload.mode, "workspace": payload.workspace.strip(), "nonce": nonce, "verifier": verifier,
         "invitation_hash": accounts.digest(payload.invitation) if payload.mode == "sign-up" and payload.invitation else None,
         "user_id": user_id,
+        "next": return_path(payload.next),
     }
     with store.db() as connection:
         connection.execute(store.sql("DELETE FROM google_flows WHERE expires <= ?"), (now,))
@@ -121,7 +133,10 @@ def redirect(request, location):
 def failure(request, flow, code):
     destination = {"sign-in": "/sign-in", "sign-up": "/sign-up", "link": "/workspace"}.get(
         flow["mode"] if flow else "sign-in", "/sign-in")
-    return redirect(request, destination + "?google=" + code + ("#profile" if destination == "/workspace" else ""))
+    query = {"google": code}
+    if destination != "/workspace" and flow and return_path(flow.get("next")) != "/workspace":
+        query["next"] = return_path(flow.get("next"))
+    return redirect(request, destination + "?" + urlencode(query) + ("#profile" if destination == "/workspace" else ""))
 
 
 @router.get("/auth/callback/google")
@@ -162,7 +177,7 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
                 """), (subject, user_id)).rowcount
                 if not inserted:
                     raise HTTPException(409, "Google account is already connected.")
-            response = redirect(request, "/workspace?google=connected#profile" if link_user else "/workspace")
+            response = redirect(request, "/workspace?google=connected#profile" if link_user else return_path(flow.get("next")))
             accounts.issue(connection, request, response, user_id)
     except HTTPException as error:
         return failure(request, flow, "bad_invite" if error.status_code == 400 else "already_linked")

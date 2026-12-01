@@ -24,8 +24,8 @@ export default function LabsHome() {
           <Image
             src="/labs/notebook.webp"
             alt=""
-            width={1080}
-            height={720}
+            width={810}
+            height={540}
             priority
             unoptimized
           />
@@ -41,10 +41,13 @@ export default function LabsHome() {
                   <h3>{guide.title}</h3>
                   <p>{guide.description}</p>
                 </div>
-                <span
+                <Image
                   className="labs-card-doodle"
-                  data-art={index}
-                  aria-hidden="true"
+                  src={`/labs/guide-${index + 1}.webp`}
+                  width={248}
+                  height={248}
+                  alt=""
+                  unoptimized
                 />
                 <span className="labs-card-arrow" aria-hidden="true">
                   <ArrowUpRight size={19} />

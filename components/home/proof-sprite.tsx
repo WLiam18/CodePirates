@@ -12,13 +12,13 @@ export function ProofSprite({ id }: { id: ProofSpriteId }) {
 
   if (id === "buddy") {
     return (
-      // A fixed-size raster of the original model, loaded after the hero paints.
+      // A display-size raster of the original model.
       // eslint-disable-next-line @next/next/no-img-element
       <img
         className="proof-sprite proof-sprite-buddy"
         src="/home/proof-buddy.webp"
-        width={1080}
-        height={945}
+        width={336}
+        height={294}
         alt=""
         aria-hidden="true"
         decoding="async"

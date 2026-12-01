@@ -1,0 +1,55 @@
+import type { Account } from "../components/types";
+
+export const workspaceTabs = {
+  admin: [
+    "assessments",
+    "challenges",
+    "scorecards",
+    "drives",
+    "team",
+    "profile",
+  ],
+  evaluator: ["scorecards", "profile"],
+  candidate: ["candidate", "profile"],
+} as const;
+
+export type WorkspaceTab = (typeof workspaceTabs)[Account["role"]][number];
+const tabs = new Set<string>(Object.values(workspaceTabs).flat());
+
+export function isAttemptId(value: string | null | undefined): value is string {
+  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+}
+
+export function workspaceTab(role: Account["role"], view?: string | null) {
+  const allowed: readonly WorkspaceTab[] = workspaceTabs[role];
+  return allowed.find((tab) => tab === view) ?? allowed[0];
+}
+
+export function workspacePath(view: WorkspaceTab, drive?: string) {
+  const query = new URLSearchParams({ view });
+  if (view === "scorecards" && isAttemptId(drive)) query.set("drive", drive);
+  return "/workspace?" + query.toString();
+}
+
+export function attemptPath(mode: "account" | "attempt" | "drive", id: string) {
+  return "/practice?" + new URLSearchParams({ [mode]: "1", id }).toString();
+}
+
+// Return targets contain only app routes and non-secret record identifiers.
+export function accountDestination(value?: string | null) {
+  if (value === "/workspace") return value;
+  const section = /^\/workspace\?view=([a-z]+)(?:&drive=([a-f0-9]{32}))?$/.exec(
+    value ?? "",
+  );
+  if (section && tabs.has(section[1]))
+    return workspacePath(section[1] as WorkspaceTab, section[2]);
+  const attempt = /^\/practice\?account=1&id=([a-f0-9]{32})$/.exec(value ?? "");
+  return attempt ? attemptPath("account", attempt[1]) : "/workspace";
+}
+
+export function signInPath(destination: string) {
+  return (
+    "/sign-in?" +
+    new URLSearchParams({ next: accountDestination(destination) }).toString()
+  );
+}

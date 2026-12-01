@@ -13,6 +13,7 @@ import {
   type Session,
 } from "./types";
 import { ErrorBox, Modal, Pill } from "./ui";
+import { attemptPath } from "../lib/workspace-routes";
 
 type Attempt = Pick<
   Session,
@@ -52,7 +53,7 @@ export function CandidateHome() {
         "proofloop-account-session",
         JSON.stringify({ id: result.session.id, access: result.access }),
       );
-      router.push("/practice?account=1");
+      router.push(attemptPath("account", result.session.id));
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);

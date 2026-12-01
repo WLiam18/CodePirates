@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
@@ -9,7 +8,6 @@ import { requestWhenReady } from "./types";
 import { ErrorBox } from "./ui";
 
 export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
-  const router = useRouter();
   const [token, setToken] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [requested, setRequested] = useState(false);
@@ -21,7 +19,6 @@ export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
       "token",
     );
     setToken(value?.length === 43 ? value : "");
-    window.history.replaceState(null, "", window.location.pathname);
   }, [reset]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -43,7 +40,7 @@ export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
             : { email: fields.get("email") },
         },
       );
-      if (reset) router.replace("/workspace");
+      if (reset) location.replace("/workspace");
       else setRequested(true);
     } catch (failure) {
       setError((failure as Error).message);

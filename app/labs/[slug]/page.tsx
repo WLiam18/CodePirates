@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, Lightbulb } from "lucide-react";
@@ -72,10 +73,14 @@ export default async function GuidePage({ params }: GuidePageProps) {
           <h1>{guide.title}</h1>
           <p>{guide.introduction}</p>
         </div>
-        <span
+        <Image
           className="labs-banner-doodle"
-          data-art={index}
-          aria-hidden="true"
+          src={`/labs/guide-${index + 1}.webp`}
+          width={248}
+          height={248}
+          alt=""
+          loading="eager"
+          unoptimized
         />
       </header>
       <div className="labs-reading">

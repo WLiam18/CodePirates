@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "../../components/identity";
+import { attemptPath } from "../../lib/workspace-routes";
 import {
   type Challenge,
   type Session,
@@ -37,7 +38,17 @@ export default function AssessmentLibrary() {
     let mounted = true;
     requestWhenReady<Challenge[]>("/challenges")
       .then((items) => {
-        if (mounted) setChallenges(items.filter((item) => item.published));
+        if (!mounted) return;
+        const available = items.filter((item) => item.published);
+        const linked = new URLSearchParams(location.search).get("challenge");
+        setChallenges(available);
+        if (linked && available.some((item) => item.id === linked)) {
+          setSelected(linked);
+        } else if (linked) {
+          setLoadError(
+            "This challenge is unavailable. Choose one from the library.",
+          );
+        }
       })
       .catch((error: Error) => {
         if (mounted) setLoadError(error.message);
@@ -70,7 +81,7 @@ export default function AssessmentLibrary() {
         "proofloop-session",
         JSON.stringify({ id: session.id, access }),
       );
-      router.push("/practice?attempt=1");
+      router.push(attemptPath("attempt", session.id));
     } catch (error) {
       setStartError((error as Error).message);
       setStarting(false);
@@ -107,8 +118,9 @@ export default function AssessmentLibrary() {
           <Image
             src="/doodles/workbench.webp"
             width={200}
-            height={156}
+            height={128}
             alt=""
+            loading="eager"
             unoptimized
           />
         </section>

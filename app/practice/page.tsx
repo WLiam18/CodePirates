@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   BarChart3,
   CircleHelp,
@@ -13,7 +14,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { Admin, Evaluate, RoleGate } from "../../components/management";
+import {
+  attemptPath,
+  isAttemptId,
+  signInPath,
+} from "../../lib/workspace-routes";
 import { Logo } from "../../components/identity";
 import {
   ChallengeCard,
@@ -22,7 +27,6 @@ import {
   Modal,
   Pill,
 } from "../../components/ui";
-import { Workspace } from "../../components/workspace";
 import {
   type Challenge,
   type Credentials,
@@ -33,6 +37,24 @@ import {
   request,
   RequestError,
 } from "../../components/types";
+
+const loadingPanel = () => <p role="status">Opening…</p>;
+const Workspace = dynamic(
+  () => import("../../components/workspace").then((mod) => mod.Workspace),
+  { loading: loadingPanel },
+);
+const Admin = dynamic(
+  () => import("../../components/management").then((mod) => mod.Admin),
+  { loading: loadingPanel },
+);
+const Evaluate = dynamic(
+  () => import("../../components/management").then((mod) => mod.Evaluate),
+  { loading: loadingPanel },
+);
+const RoleGate = dynamic(
+  () => import("../../components/management").then((mod) => mod.RoleGate),
+  { loading: loadingPanel },
+);
 
 const entries = [
   { id: "home", label: "Overview", icon: LayoutGrid },
@@ -79,7 +101,7 @@ export default function Page() {
   }
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const slug = params.get("challenge");
+    const id = params.get("id");
     const fromAccount = params.get("account") === "1";
     const fromDrive = params.get("drive") === "1";
     const fromLibrary = params.get("attempt") === "1";
@@ -98,15 +120,8 @@ export default function Page() {
     let disposed = false;
     async function loadChallenges(attempt = 0) {
       try {
-        const result = await refresh();
-        if (disposed) return;
-        if (slug) {
-          const chosen = result.find((c) => c.id === slug);
-          setPage("candidate");
-          if (chosen) setOpen(chosen);
-          else setError("This challenge link is unavailable.");
-        }
-        setLoading(false);
+        await refresh();
+        if (!disposed) setLoading(false);
       } catch (failure) {
         if (disposed) return;
         if (
@@ -127,48 +142,74 @@ export default function Page() {
     }
     if (invited) setPage("candidate");
     else void loadChallenges();
+    let saved: Credentials | null = null;
     try {
-      const resume = JSON.parse(
+      saved = JSON.parse(
         sessionStorage.getItem(storageKey) || "null",
       ) as Credentials | null;
-      if (resume) {
-        async function restore(attempt = 0) {
-          if (!resume) return;
-          try {
-            const result = await request<Session>("/sessions/" + resume.id, {
-              access: resume.access,
-            });
-            if (disposed) return;
-            setCredentials(resume);
-            setSession(result);
-            setOnline(true);
-            if (!slug) setPage("candidate");
-            if (invited) setLoading(false);
-          } catch (failure) {
-            if (disposed) return;
-            if (
-              failure instanceof RequestError &&
-              failure.retryAfter > 0 &&
-              attempt < 24
-            ) {
-              resumeRetry = setTimeout(
-                () => void restore(attempt + 1),
-                failure.retryAfter * 1000,
-              );
-              return;
-            }
-            if (invited) {
-              setError((failure as Error).message);
-              setLoading(false);
-            }
-          }
-        }
-        void restore();
-      } else if (invited) setLoading(false);
     } catch {
-      sessionStorage.removeItem(storageKey);
-      if (invited) setLoading(false);
+      // Unreadable browser storage cannot resume a guest attempt.
     }
+    const accountAttempt = fromAccount && isAttemptId(id) ? id : null;
+    const resume =
+      saved &&
+      isAttemptId(saved.id) &&
+      typeof saved.access === "string" &&
+      (!id || saved.id === id)
+        ? saved
+        : null;
+    async function restore(attempt = 0) {
+      try {
+        let credentials: Credentials;
+        let result: Session;
+        if (accountAttempt) {
+          const opened = await request<{ access: string; session: Session }>(
+            "/candidate/attempts/" + accountAttempt,
+          );
+          credentials = { id: opened.session.id, access: opened.access };
+          result = opened.session;
+        } else {
+          if (!resume) return;
+          credentials = resume;
+          result = await request<Session>("/sessions/" + resume.id, {
+            access: resume.access,
+          });
+        }
+        if (disposed) return;
+        setCredentials(credentials);
+        setSession(result);
+        setOnline(true);
+        setPage("candidate");
+        if (invited) setLoading(false);
+      } catch (failure) {
+        if (disposed) return;
+        if (
+          failure instanceof RequestError &&
+          failure.status === 401 &&
+          accountAttempt
+        ) {
+          location.replace(signInPath(attemptPath("account", accountAttempt)));
+          return;
+        }
+        if (
+          failure instanceof RequestError &&
+          failure.retryAfter > 0 &&
+          attempt < 24
+        ) {
+          resumeRetry = setTimeout(
+            () => void restore(attempt + 1),
+            failure.retryAfter * 1000,
+          );
+          return;
+        }
+        if (invited) {
+          setError((failure as Error).message);
+          setLoading(false);
+        }
+      }
+    }
+    if (accountAttempt || resume) void restore();
+    else if (invited) setLoading(false);
     return () => {
       disposed = true;
       if (retry) clearTimeout(retry);
@@ -290,6 +331,11 @@ export default function Page() {
               Assessment library
             </Link>
           )}
+          {drive && !accountSession && !libraryAttempt && (
+            <Link className="session-back-link" href="/join">
+              Candidate check-in
+            </Link>
+          )}
           <span className="service-state" role="status">
             {online ? "API online" : loadFailed ? "API offline" : "Connecting"}
           </span>
@@ -341,10 +387,20 @@ export default function Page() {
                     : "Assessment workspace"}
                 </h1>
                 {!loading && (
-                  <Link href={accountSession ? "/workspace" : libraryAttempt ? "/assessments" : "/join"}>
+                  <Link
+                    href={
+                      accountSession
+                        ? "/workspace"
+                        : libraryAttempt
+                          ? "/assessments"
+                          : "/join"
+                    }
+                  >
                     {accountSession
                       ? "Return to my assessments"
-                      : libraryAttempt ? "Return to assessment library" : "Return to candidate check-in"}
+                      : libraryAttempt
+                        ? "Return to assessment library"
+                        : "Return to candidate check-in"}
                   </Link>
                 )}
               </div>

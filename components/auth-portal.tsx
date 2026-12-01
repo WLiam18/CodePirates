@@ -17,6 +17,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
 import { ErrorBox } from "./ui";
 import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
+import { accountDestination, attemptPath } from "../lib/workspace-routes";
 import demo from "../api/demo_credentials.json";
 import {
   requestWhenReady,
@@ -50,10 +51,12 @@ export function AuthPortal({
   variant,
   googleAvailable = false,
   recoveryAvailable = false,
+  returnTo = "/workspace",
 }: {
   variant: "sign-in" | "sign-up" | "join";
   googleAvailable?: boolean;
   recoveryAvailable?: boolean;
+  returnTo?: string;
 }) {
   const signup = variant === "sign-up";
   const join = variant === "join";
@@ -79,9 +82,11 @@ export function AuthPortal({
     }
     if (google)
       setError(googleMessages[google] ?? "Google sign-in did not finish.");
-    if (params.has("code") || params.has("invite"))
-      window.history.replaceState(null, "", window.location.pathname);
   }, [variant]);
+
+  function destination() {
+    return accountDestination(returnTo);
+  }
 
   async function googleSignIn() {
     setGoogleBusy(true);
@@ -94,6 +99,7 @@ export function AuthPortal({
       await startGoogle(signup ? "sign-up" : "sign-in", {
         invitation,
         workspace,
+        next: destination(),
       });
     } catch (failure) {
       setError((failure as Error).message);
@@ -124,7 +130,7 @@ export function AuthPortal({
           },
         },
       );
-      router.replace("/workspace");
+      location.replace(destination());
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
@@ -140,7 +146,7 @@ export function AuthPortal({
         method: "POST",
         data: { email, password: demo.password },
       });
-      router.replace("/workspace");
+      location.replace(destination());
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
@@ -184,7 +190,7 @@ export function AuthPortal({
         "proofloop-drive-session",
         JSON.stringify(credentials),
       );
-      router.replace("/practice?drive=1");
+      router.replace(attemptPath("drive", credentials.id));
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
@@ -404,7 +410,14 @@ export function AuthPortal({
               )}
               <p className="portal-switch">
                 {signup ? "Already have an account?" : "New to ProofLoop?"}{" "}
-                <Link href={signup ? "/sign-in" : "/sign-up"}>
+                <Link
+                  href={
+                    (signup ? "/sign-in" : "/sign-up") +
+                    (returnTo === "/workspace"
+                      ? ""
+                      : "?" + new URLSearchParams({ next: returnTo }))
+                  }
+                >
                   {signup ? "Sign in" : "Create a workspace"}
                 </Link>
               </p>

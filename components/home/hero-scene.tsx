@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { ProofSprite, type ProofSpriteId } from "./proof-sprite";
 
 type HeroObjectConfig = {
@@ -95,22 +95,10 @@ function HeroObject({ object }: { object: HeroObjectConfig }) {
 
 export function HeroScene() {
   const art = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => setMounted(true));
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
-    };
-  }, []);
 
   useEffect(() => {
     const layer = art.current;
-    if (!layer || !mounted) return;
+    if (!layer) return;
     const pointer = matchMedia(
       "(pointer: fine) and (prefers-reduced-motion: no-preference)",
     );
@@ -205,17 +193,13 @@ export function HeroScene() {
       document.removeEventListener("visibilitychange", showMotion);
       pointer.removeEventListener("change", showMotion);
     };
-  }, [mounted]);
+  }, []);
 
   return (
-    <div
-      className="home-hero-art"
-      ref={art}
-      aria-hidden="true"
-      data-mounted={mounted || undefined}
-    >
-      {mounted &&
-        objects.map((object) => <HeroObject object={object} key={object.id} />)}
+    <div className="home-hero-art" ref={art} aria-hidden="true">
+      {objects.map((object) => (
+        <HeroObject object={object} key={object.id} />
+      ))}
     </div>
   );
 }

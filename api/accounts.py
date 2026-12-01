@@ -91,7 +91,7 @@ class AvatarPreference(BaseModel):
 
 
 def user_view(row):
-    user = dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar", "demo"), row))
+    user = dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar", "demo", "google_connected"), row))
     user["demo"] = bool(user.get("demo"))
     user["email"] = display_email(user["email"], user["workspace_id"], user["role"])
     return user
@@ -113,7 +113,8 @@ def current(request):
         return None
     with db() as connection:
         row = connection.execute(sql("""
-            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, d.id
+            SELECT u.id, u.name, u.email, u.role, w.id, w.name, p.avatar, d.id,
+                   EXISTS (SELECT 1 FROM google_identities g WHERE g.user_id = u.id)
             FROM account_sessions s JOIN users u ON u.id = s.user_id
             JOIN workspaces w ON w.id = u.workspace_id
             LEFT JOIN account_profiles p ON p.user_id = u.id
@@ -128,9 +129,7 @@ def google_available():
 
 
 def account_settings(user):
-    with db() as connection:
-        connected = connection.execute(sql("SELECT 1 FROM google_identities WHERE user_id = ?"), (user["id"],)).fetchone()
-    return {**user, "google_connected": bool(connected), "google_available": google_available(),
+    return {**user, "google_connected": bool(user.get("google_connected")), "google_available": google_available(),
             "email_mode": "disabled" if user["demo"] else notifications.mail_mode()}
 
 
