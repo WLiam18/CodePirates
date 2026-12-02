@@ -1,0 +1,223 @@
+import { Activity, Building2, CheckCircle2, Clock3, Database, Mail, UsersRound } from "lucide-react";
+import { useState } from "react";
+
+export type Client = {
+  id: string;
+  name: string;
+  organization: string;
+  has_admin: boolean;
+  invite_expires: number | null;
+  administrators: number;
+  evaluators: number;
+  cohorts: number;
+  placements: number;
+};
+
+type AssessmentDay = { date: string; started: number; completed: number };
+const roles = [
+  ["candidate", "Candidates"],
+  ["evaluator", "Evaluators"],
+  ["admin", "Workspace administrators"],
+] as const;
+
+export type Dashboard = {
+  clients: Client[];
+  users: Record<(typeof roles)[number][0], { accounts: number; google_linked: number }>;
+  assessments: AssessmentDay[];
+  generated_at: number;
+  database: "postgres" | "sqlite";
+  mail_mode: "live" | "test" | "disabled";
+  mail: { pending: number; sent: number; failed: number; skipped: number };
+  audit: { action: string; workspace: string; occurred: number }[];
+};
+
+export function clientStatus(client: Client) {
+  if (client.has_admin) return "Active";
+  return client.invite_expires ? "Invitation pending" : "Needs invitation";
+}
+
+const formatDate = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+const formatEvent = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
+});
+const number = new Intl.NumberFormat("en-IN");
+
+function totals(dashboard: Dashboard) {
+  return Object.values(dashboard.users).reduce(
+    (sum, row) => ({ accounts: sum.accounts + row.accounts, google: sum.google + row.google_linked }),
+    { accounts: 0, google: 0 },
+  );
+}
+
+function AssessmentChart({ days }: { days: AssessmentDay[] }) {
+  const [range, setRange] = useState(14);
+  const visible = days.slice(-range);
+  const maximum = Math.max(1, ...visible.map((day) => day.started));
+  const step = Math.max(1, Math.ceil(maximum / 4));
+  const scale = step * 4;
+  const hasStarts = visible.some((day) => day.started > 0);
+  return (
+    <section className="ops-card ops-chart" aria-labelledby="ops-chart-title">
+      <div className="ops-card-heading">
+        <div>
+          <h2 id="ops-chart-title">Assessment activity</h2>
+          <p>Starts and completions by start date · IST</p>
+        </div>
+        <div className="ops-range" role="group" aria-label="Assessment date range">
+          {[7, 14].map((days) => (
+            <button key={days} type="button" aria-pressed={range === days} onClick={() => setRange(days)}>
+              {days} days
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="ops-legend" aria-hidden="true"><span>Started</span><span>Completed</span></div>
+      {hasStarts ? (
+        <>
+          <div className="ops-plot" aria-hidden="true">
+            <div className="ops-plot-axis">
+              {[4, 3, 2, 1, 0].map((tick) => <span key={tick}>{number.format(tick * step)}</span>)}
+            </div>
+            <div className="ops-plot-columns" style={{ gridTemplateColumns: `repeat(${range}, minmax(0, 1fr))` }}>
+              {visible.map((day, index) => {
+                const date = formatDate.format(new Date(day.date + "T00:00:00Z"));
+                return (
+                  <div className="ops-plot-day" key={day.date} title={`${date} · ${day.started} started · ${day.completed} completed`}>
+                    <div className="ops-bars">
+                      <span style={{ height: `${day.started * 100 / scale}%` }} />
+                      <span style={{ height: `${day.completed * 100 / scale}%` }} />
+                    </div>
+                    <span className="ops-plot-date">{range === 7 || index % 2 === 0 ? date : ""}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <details className="ops-chart-data">
+            <summary>View daily counts</summary>
+            <table className="dash-table">
+              <thead><tr><th>Date (IST)</th><th>Started</th><th>Completed</th></tr></thead>
+              <tbody>{visible.map((day) => (
+                <tr key={day.date}>
+                  <td>{formatDate.format(new Date(day.date + "T00:00:00Z"))}</td>
+                  <td>{number.format(day.started)}</td>
+                  <td>{number.format(day.completed)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </details>
+        </>
+      ) : (
+        <div className="ops-empty ops-chart-empty"><Activity size={24} /><p>No assessments started in the last {range} days.</p></div>
+      )}
+    </section>
+  );
+}
+
+export function OperationsOverview({ dashboard, openWorkspaces }: { dashboard: Dashboard; openWorkspaces: () => void }) {
+  const counts = totals(dashboard);
+  const active = dashboard.clients.filter((client) => client.has_admin).length;
+  const invited = dashboard.clients.filter((client) => !client.has_admin && client.invite_expires).length;
+  const workspaceStatus = [
+    { label: "Active", value: active, tone: "active" },
+    { label: "Invitation pending", value: invited, tone: "invited" },
+    { label: "Needs invitation", value: dashboard.clients.length - active - invited, tone: "waiting" },
+  ];
+  const assessmentCounts = dashboard.assessments.reduce(
+    (sum, day) => ({ started: sum.started + day.started, completed: sum.completed + day.completed }),
+    { started: 0, completed: 0 },
+  );
+  const metrics = [
+    { label: "Client workspaces", value: dashboard.clients.length, detail: `${number.format(active)} with administrators`, icon: Building2 },
+    { label: "User accounts", value: counts.accounts, detail: `${number.format(counts.google)} linked to Google`, icon: UsersRound },
+    { label: "Assessments started", value: assessmentCounts.started, detail: "Last 14 days", icon: Activity },
+    { label: "Assessments completed", value: assessmentCounts.completed, detail: "Of starts in the last 14 days", icon: CheckCircle2 },
+  ];
+  return (
+    <div className="ops-overview">
+      <div className="ops-kpis" aria-label="Platform totals">
+        {metrics.map(({ label, value, detail, icon: Icon }) => (
+          <article className="ops-card ops-kpi" key={label}>
+            <span className="ops-kpi-icon"><Icon size={17} aria-hidden="true" /></span>
+            <div><span>{label}</span><strong>{number.format(value)}</strong><small>{detail}</small></div>
+          </article>
+        ))}
+      </div>
+      <div className="ops-overview-grid">
+        <AssessmentChart days={dashboard.assessments} />
+        <section className="ops-card ops-breakdown" aria-labelledby="ops-client-status">
+          <div className="ops-card-heading">
+            <div><h2 id="ops-client-status">Workspace onboarding</h2><p>First administrator invitation</p></div>
+          </div>
+          {dashboard.clients.length > 0 && (
+            <div className="ops-status-bar" aria-hidden="true">
+              {workspaceStatus.map(({ label, value, tone }) => value > 0 && <span key={label} className={tone} style={{ flexGrow: value }} />)}
+            </div>
+          )}
+          <dl className="ops-stat-list">
+            {workspaceStatus.map(({ label, value, tone }) => (
+              <div key={label}><dt><span className={`ops-dot ${tone}`} aria-hidden="true" />{label}</dt><dd>{number.format(value)}</dd></div>
+            ))}
+          </dl>
+          <button className="table-link" type="button" onClick={openWorkspaces}>Manage workspaces&nbsp; →</button>
+        </section>
+      </div>
+      <div className="ops-overview-grid">
+        <section className="ops-card" aria-labelledby="ops-audit-title">
+          <div className="ops-card-heading">
+            <div><h2 id="ops-audit-title">Recent operations</h2><p>Workspace setup and invitation changes</p></div>
+            <Clock3 size={18} aria-hidden="true" />
+          </div>
+          {dashboard.audit.length ? (
+            <ul className="ops-audit">
+              {dashboard.audit.map((event, index) => (
+                <li key={event.occurred + "-" + index}>
+                  <div><strong>{event.action}</strong><span>{event.workspace}</span></div>
+                  <time dateTime={new Date(event.occurred * 1000).toISOString()}>{formatEvent.format(event.occurred * 1000)} IST</time>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="ops-empty">Workspace activity will appear here as you onboard clients.</p>}
+        </section>
+        <section className="ops-card ops-breakdown" aria-labelledby="ops-mail-title">
+          <div className="ops-card-heading">
+            <div><h2 id="ops-mail-title">Email delivery</h2><p>Provider {dashboard.mail_mode === "live" ? "configured" : dashboard.mail_mode === "test" ? "in test mode" : "disabled"}</p></div>
+            <Mail size={18} aria-hidden="true" />
+          </div>
+          <dl className="ops-stat-list">
+            <div><dt>Queued or scheduled</dt><dd>{number.format(dashboard.mail.pending)}</dd></div>
+            <div><dt>Accepted · 24h</dt><dd>{number.format(dashboard.mail.sent)}</dd></div>
+            <div><dt>Failed · 24h</dt><dd>{number.format(dashboard.mail.failed)}</dd></div>
+            <div><dt>Skipped · 24h</dt><dd>{number.format(dashboard.mail.skipped)}</dd></div>
+          </dl>
+          <p className="ops-database"><Database size={14} aria-hidden="true" /> {dashboard.database === "postgres" ? "PostgreSQL" : "SQLite"}</p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export function OperationsUsers({ dashboard }: { dashboard: Dashboard }) {
+  const counts = totals(dashboard);
+  return (
+    <section className="ops-card ops-users" aria-labelledby="ops-role-title">
+      <div className="ops-card-heading">
+        <div><h2 id="ops-role-title">Accounts by role</h2><p>{number.format(counts.accounts)} registered accounts · {number.format(counts.google)} linked to Google</p></div>
+        <UsersRound size={20} aria-hidden="true" />
+      </div>
+      <dl className="ops-role-list">
+        {roles.map(([role, label]) => {
+          const row = dashboard.users[role];
+          return (
+            <div key={role}>
+              <dt>{label}</dt>
+              <dd><strong>{number.format(row.accounts)}</strong><span>{number.format(row.google_linked)} linked to Google</span></dd>
+              <div className="ops-role-bar" aria-hidden="true"><span style={{ width: `${counts.accounts ? row.accounts * 100 / counts.accounts : 0}%` }} /></div>
+            </div>
+          );
+        })}
+      </dl>
+      <p className="ops-meta">Counts exclude demo accounts. Operator access is managed separately from workspace roles.</p>
+    </section>
+  );
+}

@@ -6,7 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from . import accounts, circuit_management, notifications, staff, store
+from . import accounts, circuit_management, notifications, operations_metrics, staff, store
 from .challenge_authoring import Challenge, prepare_challenge
 
 router = APIRouter(prefix="/v1/operations")
@@ -92,17 +92,14 @@ def update_circuit_question(slug: str, payload: circuit_management.CircuitQuesti
 
 
 @router.get("")
-def dashboard(request: Request):
+def dashboard(request: Request, response: Response):
     require_operator(request)
+    response.headers["Cache-Control"] = "private, no-store"
     now = int(time.time())
     with store.db() as connection:
-        clients = connection.execute(store.sql("""
-            SELECT w.id, w.name, c.organization, c.created,
-                   EXISTS (SELECT 1 FROM staff_grants g WHERE g.workspace_id = w.id AND g.role = 'admin'),
-                   (SELECT MAX(si.expires) FROM staff_invitations si
-                    WHERE si.workspace_id = w.id AND si.role = 'admin' AND si.claimed = 0 AND si.expires > ?)
-            FROM client_workspaces c JOIN workspaces w ON w.id = c.workspace_id ORDER BY c.created DESC, w.id
-        """), (now,)).fetchall()
+        clients = operations_metrics.workspace_totals(connection, now)
+        users = operations_metrics.account_totals(connection)
+        assessment_activity = operations_metrics.assessment_activity(connection, now)
         mail = dict(connection.execute(store.sql("""
             SELECT status, COUNT(*) FROM email_outbox
             WHERE status = 'pending' OR available_at >= ? GROUP BY status
@@ -113,9 +110,10 @@ def dashboard(request: Request):
             ORDER BY a.occurred DESC, a.id DESC LIMIT 20
         """).fetchall()
     return {
-        "clients": [dict(id=key, name=name, organization=organization, created=created,
-                         has_admin=bool(active), invite_expires=expiry)
-                    for key, name, organization, created, active, expiry in clients],
+        "clients": clients,
+        "users": users,
+        "assessments": assessment_activity,
+        "generated_at": now,
         "mail_mode": notifications.mail_mode(),
         "mail": {status: mail.get(status, 0) for status in ("pending", "sent", "failed", "skipped")},
         "database": "postgres" if store.DATABASE_URL else "sqlite",

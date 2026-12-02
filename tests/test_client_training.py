@@ -81,6 +81,7 @@ class ClientTrainingTests(unittest.TestCase):
         self.assertEqual(self.callback(staff_browser, "sign-up", operator_email).headers["location"], "/join")
         user = staff_browser.get("/v1/account").json()
         with patch.dict(os.environ, {"PROOFLOOP_OPERATOR_ACCOUNT_ID": user["id"]}):
+            self.assertTrue(staff_browser.get("/v1/account").json()["operator_available"])
             self.assertEqual(staff_browser.get("/v1/operations").status_code, 401)
             outsider = self.client()
             self.callback(outsider, "sign-up", "public@example.test")
@@ -106,13 +107,30 @@ class ClientTrainingTests(unittest.TestCase):
             self.assertEqual((renamed.json()["workspace"], renamed.json()["workspace_id"]), ("Example Learning Hub", workspace))
             self.assertEqual(outsider.put("/v1/team/workspace", json={"name": "Unexpected rename"}).status_code, 403)
             self.assertEqual(owner.get("/v1/operations").status_code, 401)
+            self.assertFalse(owner.get("/v1/account").json()["operator_available"])
             self.assertEqual(operator.post(f"/v1/operations/clients/{workspace}/invite",
                                            json={"email": "new@example.test"}).status_code, 409)
-            dashboard = operator.get("/v1/operations").json()
+            started = int(time.time())
+            with store.db() as connection:
+                for key, stage, synthetic in (("trainee", "build", False), ("submitted", "complete", False),
+                                               ("seed", "complete", True)):
+                    connection.execute("INSERT INTO sessions (id, data) VALUES (?, ?)", (
+                        key, json.dumps(dict(started=started, stage=stage, synthetic=synthetic)),
+                    ))
+            response = operator.get("/v1/operations")
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            dashboard = response.json()
             self.assertTrue(dashboard["clients"][0]["has_admin"])
+            self.assertEqual(dashboard["clients"][0]["administrators"], 1)
+            self.assertEqual(dashboard["clients"][0]["evaluators"], 0)
             self.assertEqual(dashboard["clients"][0]["organization"], "Example Company")
             self.assertEqual(dashboard["clients"][0]["name"], "Example Learning Hub")
             self.assertEqual(len(dashboard["audit"]), 2)
+            self.assertEqual(dashboard["users"]["admin"], {"accounts": 1, "google_linked": 0})
+            self.assertEqual(dashboard["users"]["candidate"], {"accounts": 2, "google_linked": 2})
+            self.assertEqual(len(dashboard["assessments"]), 14)
+            self.assertEqual(sum(day["started"] for day in dashboard["assessments"]), 2)
+            self.assertEqual(sum(day["completed"] for day in dashboard["assessments"]), 1)
             self.assertNotIn("owner@example.test", json.dumps(dashboard))
             self.assertEqual(operator.post("/v1/operations/logout").status_code, 204)
             self.assertEqual(operator.get("/v1/operations").status_code, 401)

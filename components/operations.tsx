@@ -1,28 +1,32 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
-  ArrowUpRight,
-  Building2,
-  Clipboard,
-  LogOut,
-  ShieldCheck,
+  ArrowLeft, ArrowUpRight, Building2, Clipboard, FileCode2, Flag, LayoutDashboard,
+  LogOut, Plus, RefreshCw, Search, ShieldCheck, UsersRound,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { DoodleLoading } from "./doodle-loading";
 import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
 import { Logo } from "./identity";
-import { ErrorBox, Pill } from "./ui";
+import { clientStatus, OperationsOverview, OperationsUsers, type Client, type Dashboard } from "./operations-overview";
+import { ErrorBox } from "./ui";
 import { requestWhenReady, RequestError, type Challenge } from "./types";
 
 const Admin = dynamic(() => import("./management").then((module) => module.Admin));
 const OperatorCircuit = dynamic(() => import("./operator-circuit").then((module) => module.OperatorCircuit));
-const sections = [
-  ["clients", "Client workspaces"],
-  ["assessments", "Global assessments"],
-  ["circuit", "Prompt Circuit"],
-] as const;
+const sections = {
+  overview: { label: "Overview", icon: LayoutDashboard, description: "Account, assessment, and workspace activity across ProofLoop." },
+  workspaces: { label: "Workspaces", icon: Building2, description: "Set up client organizations and manage their first administrator invitations." },
+  users: { label: "Users", icon: UsersRound, description: "See how registered accounts are distributed across platform roles." },
+  assessments: { label: "Global assessments", icon: FileCode2, description: "Publish practice challenges for independent candidates." },
+  circuit: { label: "Prompt Circuit", icon: Flag, description: "Manage race questions and control access to Prompt Circuit." },
+};
+type Section = keyof typeof sections;
+type Invitation = { token: string; email_queued: boolean };
+const formatSnapshot = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 function GlobalAssessments() {
   const [items, setItems] = useState<Challenge[]>();
@@ -40,51 +44,122 @@ function GlobalAssessments() {
   return error ? <ErrorBox error={error} /> : <DoodleLoading label="Loading global assessments…" />;
 }
 
-type Client = {
-  id: string;
-  name: string;
-  organization: string;
-  has_admin: boolean;
-  invite_expires: number | null;
-};
-type Invitation = { token: string; email_queued: boolean };
-type Dashboard = {
-  clients: Client[];
-  database: "postgres" | "sqlite";
-  mail_mode: "live" | "test" | "disabled";
-  mail: { pending: number; sent: number; failed: number; skipped: number };
-  audit: { action: string; workspace: string; occurred: number }[];
-};
+function OperatorSignIn({ loading, opening, error, signIn }: { loading: boolean; opening: boolean; error: string; signIn: () => void }) {
+  return (
+    <main className="ops-shell ops-entry">
+      <header className="ops-topbar">
+        <Logo />
+        <Link className="ops-toplink" href="/"><ArrowLeft size={15} /> Back to ProofLoop</Link>
+      </header>
+      <div className="ops-entry-body">
+        <section className="ops-signin" aria-labelledby="ops-signin-title">
+          <div className="ops-signin-form">
+            <span className="ops-entry-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
+            <div>
+              <h1 id="ops-signin-title">ProofLoop Operations</h1>
+              <p>Use your approved Google account to manage the ProofLoop platform.</p>
+            </div>
+            <ErrorBox error={error} />
+            <div className="ops-signin-control">
+              {loading ? <DoodleLoading label="Checking operator session…" /> : (
+                <GoogleButton disabled={opening} onClick={signIn}>
+                  {opening ? "Opening Google…" : "Continue with Google"}
+                </GoogleButton>
+              )}
+            </div>
+            <Link className="ops-signin-workspace" href="/workspace">Go to your workspace <ArrowUpRight size={14} /></Link>
+          </div>
+          <div className="ops-signin-art" aria-hidden="true">
+            <Image src="/doodles/workbench.webp" alt="" width={564} height={360} sizes="(max-width: 700px) 1px, 350px" />
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function WorkspaceTable({ clients, disabled, create, renew }: { clients: Client[]; disabled: boolean; create: () => void; renew: (client: Client) => void }) {
+  const [query, setQuery] = useState("");
+  const filter = query.trim().toLowerCase();
+  const visible = clients.filter((client) => `${client.organization} ${client.name}`.toLowerCase().includes(filter));
+  return (
+    <section className="ops-card ops-workspaces" aria-labelledby="ops-workspace-list">
+      <div className="ops-card-heading">
+        <div><h2 id="ops-workspace-list">Client workspaces</h2><p>{clients.length} {clients.length === 1 ? "workspace" : "workspaces"}</p></div>
+        <button type="button" className="studio-btn accent" disabled={disabled} onClick={create}><Plus size={16} /> New workspace</button>
+      </div>
+      {clients.length > 0 && (
+        <label className="ops-search">
+          <Search size={17} aria-hidden="true" />
+          <input type="search" aria-label="Search client workspaces" placeholder="Search organizations" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </label>
+      )}
+      {visible.length ? (
+        <div className="dash-table-wrap" tabIndex={0} role="region" aria-label="Client workspace list">
+          <table className="dash-table">
+            <thead><tr><th>Organization</th><th>Status</th><th>Admins</th><th>Evaluators</th><th>Cohorts</th><th>Placement drives</th><th>Action</th></tr></thead>
+            <tbody>{visible.map((client) => (
+              <tr key={client.id}>
+                <td><strong>{client.organization}</strong>{client.organization !== client.name && <small>{client.name}</small>}</td>
+                <td><span className={`ops-status ${client.has_admin ? "active" : client.invite_expires ? "invited" : "waiting"}`}>{clientStatus(client)}</span></td>
+                <td>{client.administrators}</td><td>{client.evaluators}</td><td>{client.cohorts}</td><td>{client.placements}</td>
+                <td>{client.has_admin ? "—" : <button className="table-link" type="button" disabled={disabled} onClick={() => renew(client)}>Renew invite</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p className="ops-empty">{clients.length ? "No workspaces match your search." : "Create a workspace to invite its first administrator."}</p>}
+    </section>
+  );
+}
 
 export function Operations() {
-  const [section, setSection] = useState<(typeof sections)[number][0]>("clients");
+  const [section, setSection] = useState<Section>("overview");
   const [dashboard, setDashboard] = useState<Dashboard>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [renewal, setRenewal] = useState<Client>();
-  const [link, setLink] = useState("");
-  const [queued, setQueued] = useState(false);
+  const [invitation, setInvitation] = useState<{ link: string; queued: boolean }>();
   const [copied, setCopied] = useState(false);
 
-  async function refresh() {
-    setDashboard(await requestWhenReady<Dashboard>("/operations"));
+  useEffect(() => {
+    const controller = new AbortController();
+    const code = new URLSearchParams(location.search).get("google");
+    const loginError = code === "operator_denied"
+      ? "That Google account has no ProofLoop operator access."
+      : code ? googleMessages[code] || "Sign-in did not finish." : "";
+    requestWhenReady<Dashboard>("/operations", { signal: controller.signal })
+      .then(setDashboard)
+      .catch((reason: RequestError) => {
+        if (!controller.signal.aborted) setError(reason.status === 401 ? loginError : reason.message);
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, []);
+
+  function reportError(failure: unknown) {
+    if (failure instanceof RequestError && failure.status === 401) {
+      setDashboard(undefined);
+      setInvitation(undefined);
+      setError("Your operator session expired. Sign in again to continue.");
+    } else {
+      setError((failure as Error).message);
+    }
   }
 
-  useEffect(() => {
-    const code = new URLSearchParams(location.search).get("google");
-    const loginError =
-      code === "operator_denied"
-        ? "That Google account has no ProofLoop operator access."
-        : code
-          ? googleMessages[code] || "Sign-in did not finish."
-          : "";
-    refresh()
-      .catch((reason: RequestError) =>
-        setError(reason.status === 401 ? loginError : reason.message),
-      )
-      .finally(() => setLoading(false));
-  }, []);
+  async function refresh() {
+    setBusy(true);
+    setError("");
+    try {
+      setDashboard(await requestWhenReady<Dashboard>("/operations"));
+    } catch (failure) {
+      reportError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function signIn() {
     setBusy(true);
@@ -97,311 +172,125 @@ export function Operations() {
     }
   }
 
-  async function provision(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
+  async function signOut() {
     setBusy(true);
     setError("");
-    setLink("");
+    try {
+      await requestWhenReady("/operations/logout", { method: "POST" });
+      location.replace("/operations");
+    } catch (failure) {
+      reportError(failure);
+      setBusy(false);
+    }
+  }
+
+  async function provision(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    setInvitation(undefined);
     setCopied(false);
     try {
       const result = await requestWhenReady<Invitation>(
-        renewal
-          ? "/operations/clients/" + renewal.id + "/invite"
-          : "/operations/clients",
-        {
-          method: "POST",
-          data: { name: fields.get("name"), email: fields.get("email") },
-        },
+        renewal ? "/operations/clients/" + renewal.id + "/invite" : "/operations/clients",
+        { method: "POST", data: { name: fields.get("name"), email: fields.get("email") } },
       );
-      setQueued(result.email_queued);
-      setLink(
-        location.origin + "/sign-up#invite=" + encodeURIComponent(result.token),
-      );
+      setInvitation({ link: location.origin + "/sign-up#invite=" + encodeURIComponent(result.token), queued: result.email_queued });
+      setFormOpen(false);
       setRenewal(undefined);
-      form.reset();
       await refresh();
     } catch (failure) {
-      setError((failure as Error).message);
+      reportError(failure);
     } finally {
       setBusy(false);
     }
   }
 
-  if (!dashboard)
-    return (
-      <main className="ops-shell">
-        <header className="dash-topbar">
-          <Logo />
-          <Link href="/">
-            Home <ArrowUpRight size={14} />
-          </Link>
-        </header>
-        <section className="ops-signin dash-card">
-          <div className="portal-icon">
-            <ShieldCheck size={23} />
-          </div>
-          <h1>ProofLoop operations</h1>
-          <p>Sign in with your approved ProofLoop Google account.</p>
-          <ErrorBox error={error} />
-          {loading ? (
-            <DoodleLoading label="Checking operator session…" />
-          ) : (
-            <GoogleButton disabled={busy} onClick={() => void signIn()}>
-              {busy ? "Opening Google…" : "Continue with Google"}
-            </GoogleButton>
-          )}
-        </section>
-      </main>
-    );
+  function openForm(client?: Client) {
+    setError("");
+    setRenewal(client);
+    setInvitation(undefined);
+    setFormOpen(true);
+  }
+
+  if (!dashboard) return <OperatorSignIn loading={loading} opening={busy} error={error} signIn={() => void signIn()} />;
 
   return (
     <main className="ops-shell">
-      <header className="dash-topbar">
-        <Logo />
-        <div className="ops-actions">
-          <Link href="/workspace">
-            My workspace <ArrowUpRight size={14} />
-          </Link>
-          <button
-            type="button"
-            className="studio-btn quiet"
-            onClick={async () => {
-              try {
-                await requestWhenReady("/operations/logout", {
-                  method: "POST",
-                });
-                location.replace("/operations");
-              } catch (failure) {
-                setError((failure as Error).message);
-              }
-            }}
-          >
-            <LogOut size={16} /> End operator session
-          </button>
+      <header className="ops-topbar">
+        <div className="ops-brand"><Logo /><span>Operations</span></div>
+        <div className="ops-top-actions">
+          <Link className="ops-toplink" href="/workspace">My workspace <ArrowUpRight size={14} /></Link>
+          <button type="button" className="ops-toplink" disabled={busy} onClick={() => void signOut()}><LogOut size={16} /> End operator session</button>
         </div>
       </header>
-      <div className="dashboard-main">
-        <div className="dash-heading">
-          <div>
-            <h1>ProofLoop operations</h1>
-            <p>
-              Manage client workspaces, independent assessments, and Prompt Circuit.
-            </p>
-          </div>
-        </div>
-        <ErrorBox error={error} />
-        <nav className="ops-sections" aria-label="Operations sections">
-          {sections.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={"studio-btn " + (section === key ? "accent" : "quiet")}
-              aria-pressed={section === key}
-              onClick={() => setSection(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        {section === "assessments" && <GlobalAssessments />}
-        {section === "circuit" && <OperatorCircuit />}
-        <div hidden={section !== "clients"}>
-        <section className="ops-metrics" aria-label="Service status">
-          {[
-            [dashboard.clients.length, "Client workspaces"],
-            [dashboard.mail.pending, "Emails queued"],
-            [dashboard.mail.sent, "Provider accepted · 24h"],
-            [dashboard.mail.failed, "Provider errors · 24h"],
-          ].map(([value, label]) => (
-            <article className="dash-card" key={label}>
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </article>
-          ))}
-        </section>
-        <div className="team-grid">
-          <section className="dash-card">
-            <div className="dash-card-title">
-              <h2>
-                <Building2 size={17} /> Client workspaces
-              </h2>
-            </div>
-            {dashboard.clients.length ? (
-              <div className="dash-table-wrap">
-                <table className="dash-table">
-                  <thead>
-                    <tr>
-                      <th>Organization</th>
-                      <th>Administrator</th>
-                      <th>Invitation</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dashboard.clients.map((client) => (
-                      <tr key={client.id}>
-                        <td>
-                          <strong>{client.organization}</strong>
-                          {client.organization !== client.name && (
-                            <small>{client.name}</small>
-                          )}
-                          <small title={client.id}>
-                            Workspace ID {client.id.slice(0, 8)}
-                          </small>
-                        </td>
-                        <td>
-                          <Pill>
-                            {client.has_admin
-                              ? "Active"
-                              : client.invite_expires
-                                ? "Invited"
-                                : "Invite expired"}
-                          </Pill>
-                        </td>
-                        <td>
-                          {!client.has_admin && (
-                            <button
-                              className="table-link"
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                setRenewal(client);
-                                setLink("");
-                              }}
-                            >
-                              Renew
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="ops-muted">
-                Client workspaces will appear here after you provision them.
-              </p>
-            )}
-          </section>
-          <section className="dash-card">
-            <div className="dash-card-title">
-              <h2>
-                {renewal
-                  ? "Renew administrator invitation"
-                  : "Create client workspace"}
-              </h2>
-            </div>
-            <form className="drive-form-fields" onSubmit={provision}>
-              {renewal ? (
-                <p>{renewal.name}</p>
-              ) : (
-                <label>
-                  Organization name
-                  <input name="name" required maxLength={100} />
-                </label>
-              )}
-              <label>
-                Administrator work email
-                <input
-                  name="email"
-                  type="email"
-                  autoComplete="off"
-                  required
-                  maxLength={254}
-                />
-              </label>
-              <button className="studio-btn accent" disabled={busy}>
-                {busy
-                  ? "Saving…"
-                  : renewal
-                    ? "Renew invitation"
-                    : "Create workspace and invite"}
-              </button>
-              {renewal && (
-                <button
-                  className="studio-btn quiet"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setRenewal(undefined)}
-                >
-                  Cancel renewal
+      <div className="ops-layout">
+        <aside className="ops-sidebar">
+          <nav className="ops-sections" aria-label="Operations sections">
+            {(Object.keys(sections) as Section[]).map((key) => {
+              const { label, icon: Icon } = sections[key];
+              return (
+                <button key={key} type="button" aria-pressed={section === key} onClick={() => { setSection(key); setError(""); }}>
+                  <Icon size={17} aria-hidden="true" /> {label}
                 </button>
-              )}
-            </form>
-            {link && (
-              <div className="team-invite">
-                <label>
-                  {queued
-                    ? "Email queued · Invitation valid for 24 hours"
-                    : "Share this private link · Valid for 24 hours"}
-                  <input
-                    readOnly
-                    value={link}
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                </label>
-                <button
-                  className="studio-btn quiet"
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(link);
-                      setCopied(true);
-                    } catch {
-                      setError("Select and copy the invitation link.");
-                    }
-                  }}
-                >
-                  <Clipboard size={16} />
-                  {copied ? "Copied" : "Copy invitation"}
-                </button>
+              );
+            })}
+          </nav>
+        </aside>
+        <div className="ops-content">
+          <div className="ops-page-heading">
+            <div><h1>{sections[section].label}</h1><p>{sections[section].description}</p></div>
+            {(section === "overview" || section === "users" || section === "workspaces") && (
+              <div className="ops-freshness">
+                <span>Updated {formatSnapshot.format(dashboard.generated_at * 1000)} IST</span>
+                <button type="button" className="studio-btn quiet" disabled={busy} onClick={() => void refresh()}><RefreshCw size={15} /> Refresh</button>
               </div>
             )}
-          </section>
-        </div>
-        <section className="dash-card ops-activity">
-          <div className="dash-card-title">
-            <h2>Operational activity</h2>
-            <Pill>
-              {dashboard.mail_mode === "live"
-                ? "Email provider configured"
-                : dashboard.mail_mode === "test"
-                  ? "Email test mode"
-                  : "Email disabled"}
-            </Pill>
           </div>
-          <p className="ops-muted">
-            Database{" "}
-            {dashboard.database === "postgres" ? "PostgreSQL" : "SQLite"} ·{" "}
-            {dashboard.mail.skipped} emails skipped in 24h
-          </p>
-          {dashboard.audit.length > 0 && (
-            <div className="dash-table-wrap">
-              <table className="dash-table">
-                <thead>
-                  <tr>
-                    <th>Event</th>
-                    <th>Workspace</th>
-                    <th>Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dashboard.audit.map((event, index) => (
-                    <tr key={event.occurred + "-" + index}>
-                      <td>{event.action}</td>
-                      <td>{event.workspace}</td>
-                      <td>
-                        {new Date(event.occurred * 1000).toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <ErrorBox error={error} />
+          {section === "overview" && <OperationsOverview dashboard={dashboard} openWorkspaces={() => setSection("workspaces")} />}
+          {section === "users" && <OperationsUsers dashboard={dashboard} />}
+          {section === "assessments" && <GlobalAssessments />}
+          {section === "circuit" && <OperatorCircuit />}
+          {section === "workspaces" && (
+            <div className="ops-workspace-stack">
+              {formOpen && (
+                <section className="ops-card ops-provision">
+                  <div className="ops-card-heading">
+                    <div><h2>{renewal ? `Renew invitation for ${renewal.name}` : "Create a client workspace"}</h2><p>The initial administrator invitation is valid for 24 hours.</p></div>
+                  </div>
+                  <form key={renewal?.id ?? "new"} className="drive-form-fields" onSubmit={provision}>
+                    {!renewal && <label>Organization name<input name="name" required maxLength={100} autoFocus /></label>}
+                    <label>Administrator work email<input name="email" type="email" autoComplete="off" required maxLength={254} autoFocus={!!renewal} /></label>
+                    <div className="ops-actions">
+                      <button className="studio-btn quiet" type="button" disabled={busy} onClick={() => { setFormOpen(false); setRenewal(undefined); }}>Cancel</button>
+                      <button className="studio-btn accent" disabled={busy}>{busy ? "Saving…" : renewal ? "Renew invitation" : "Create workspace and invite"}</button>
+                    </div>
+                  </form>
+                </section>
+              )}
+              {invitation && (
+                <div className="ops-card ops-invitation" role="status">
+                  <div className="team-invite">
+                    <label>
+                      {invitation.queued ? "Invitation email queued · Link valid for 24 hours" : "Share this private link · Valid for 24 hours"}
+                      <input readOnly value={invitation.link} onFocus={(event) => event.currentTarget.select()} />
+                    </label>
+                    <button className="studio-btn quiet" type="button" onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(invitation.link);
+                        setCopied(true);
+                      } catch {
+                        setError("Select and copy the invitation link.");
+                      }
+                    }}><Clipboard size={16} /> {copied ? "Copied" : "Copy invitation"}</button>
+                  </div>
+                </div>
+              )}
+              <WorkspaceTable clients={dashboard.clients} disabled={busy} create={() => openForm()} renew={openForm} />
             </div>
           )}
-        </section>
         </div>
       </div>
     </main>
