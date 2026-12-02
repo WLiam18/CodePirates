@@ -1,4 +1,4 @@
-import { Sandbox } from "@vercel/sandbox";
+import { APIError, Sandbox } from "@vercel/sandbox";
 import { setTimeout as delay } from "node:timers/promises";
 
 const port = 8765;
@@ -51,12 +51,30 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
     resources: { vcpus: 1 },
     timeout: 15 * 60 * 1000,
   };
-  let sandbox = await Sandbox.getOrCreate(options);
+  async function openSandbox() {
+    if (!races) return Sandbox.getOrCreate(options);
+    const regionalOptions = { ...options, resume: true };
+    try {
+      return await Sandbox.getOrCreate(regionalOptions);
+    } catch (error) {
+      // Some regions report a missing snapshot as 400 instead of the 410 the SDK handles.
+      if (!(error instanceof APIError) || error.json?.error?.code !== "snapshot_not_found") throw error;
+      try {
+        const stopped = await Sandbox.get({ name: raceName, resume: false });
+        if (stopped.status === "stopped" && !stopped.persistent) await stopped.delete();
+      } catch (cleanupError) {
+        if (!(cleanupError instanceof APIError) || cleanupError.response.status !== 404) throw cleanupError;
+      }
+      return Sandbox.getOrCreate(regionalOptions);
+    }
+  }
+
+  let sandbox = await openSandbox();
   let baseUrl = sandbox.domain(port);
   let current = await health(baseUrl, token);
   if (current?.release && current.release !== release) {
     await sandbox.stop();
-    sandbox = await Sandbox.getOrCreate(options);
+    sandbox = await openSandbox();
     baseUrl = sandbox.domain(port);
   }
   if (current?.release !== release) {
