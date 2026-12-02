@@ -400,9 +400,9 @@ export function TokenCard({
         <div className="warning-text">
           <CircleAlert size={14} />
           {used > budget
-            ? `Usage exceeded the budget by ${format(used - budget)} tokens. Continue in the editor.`
+            ? `Usage exceeded the budget by ${format(used - budget)} tokens. You can still test and submit your code.`
             : canSend === false
-              ? "This request leaves too little room for a reply. Shorten it or continue in the editor."
+              ? "This request leaves too little room for a reply. Try a shorter prompt."
               : ratio >= 75
                 ? "Less than 25% of your budget remains."
                 : "This draft uses a large share of your remaining budget."}

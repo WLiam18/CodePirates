@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { loader, type Monaco, type OnMount } from "@monaco-editor/react";
+import { loader, type Monaco } from "@monaco-editor/react";
 import {
   Bot,
   Check,
@@ -47,7 +47,7 @@ const Editor = dynamic(
     ssr: false,
     loading: () => (
       <div className="editor-loading">
-        <DoodleLoading label="Loading editor…" />
+        <DoodleLoading label="Loading code…" />
       </div>
     ),
   },
@@ -155,8 +155,6 @@ export function Workspace({
   provider: () => void;
 }) {
   const [session, setSession] = useState(incoming);
-  const [code, setCode] = useState(incoming.code);
-  const [adapter, setAdapter] = useState(incoming.adapter);
   const [file, setFile] = useState(
     incoming.stage === "debug" ? "adapter" : "solution",
   );
@@ -167,7 +165,7 @@ export function Workspace({
   const [proposal, setProposal] = useState<Turn>();
   const [snapshot, setSnapshot] = useState<Revision>();
   const [busy, setBusy] = useState("");
-  const [saved, setSaved] = useState("Saved");
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState(incoming.submission?.error || "");
   const [promptError, setPromptError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -176,7 +174,6 @@ export function Workspace({
     incoming.server_now ? incoming.server_now * 1000 - Date.now() : 0,
   );
   const [pasteNotice, setPasteNotice] = useState<"code" | "prompt">();
-  const queue = useRef(Promise.resolve());
   const actionInFlight = useRef(false);
   const awaitingPrompt = useRef<string | null>(null);
   const workspace = useRef<HTMLDivElement>(null);
@@ -184,6 +181,8 @@ export function Workspace({
   const sid = "/sessions/" + credentials.id;
   const access = credentials.access;
   const active = session.stage === "build" || session.stage === "debug";
+  const { code, adapter } = session;
+  const revisionId = session.revisions.at(-1)?.id;
   const latest = session.published_runs.at(-1);
   const seconds = Math.max(
     0,
@@ -203,8 +202,6 @@ export function Workspace({
         setProposal(undefined);
       }
       setSession(next);
-      setCode(next.code);
-      setAdapter(next.adapter);
       if (
         awaitingPrompt.current &&
         next.turns.some((turn) => turn.request_id === awaitingPrompt.current)
@@ -214,7 +211,7 @@ export function Workspace({
         setPromptError("");
         awaitingPrompt.current = null;
       }
-      setSaved("Saved");
+      setReconnecting(false);
       const now = Date.now();
       if (next.server_now) setClockOffset(next.server_now * 1000 - now);
       setClock(now);
@@ -260,7 +257,7 @@ export function Workspace({
           setError(failure.message);
           return;
         }
-        setSaved("Reconnecting…");
+        setReconnecting(true);
         timer = window.setTimeout(
           poll,
           failure instanceof RequestError && failure.retryAfter
@@ -287,47 +284,6 @@ export function Workspace({
   ]);
 
   useEffect(() => {
-    if (
-      !active ||
-      busy ||
-      session.busy ||
-      timedOut ||
-      (session.code === code && session.adapter === adapter)
-    )
-      return;
-    const id = window.setTimeout(() => {
-      if (actionInFlight.current) return;
-      setSaved("Saving…");
-      queue.current = queue.current
-        .catch(() => {})
-        .then(async () => {
-          await request(sid + "/draft", {
-            access,
-            method: "PUT",
-            data: { code, adapter, stage: session.stage },
-            signal: AbortSignal.timeout(12000),
-          });
-          setSession((previous) => ({ ...previous, code, adapter }));
-          setSaved("Saved");
-        })
-        .catch(() => setSaved("Save pending"));
-    }, 900);
-    return () => window.clearTimeout(id);
-  }, [
-    code,
-    adapter,
-    session.code,
-    session.adapter,
-    session.stage,
-    session.busy,
-    busy,
-    active,
-    sid,
-    access,
-    timedOut,
-  ]);
-
-  useEffect(() => {
     setEstimate(undefined);
     if (!draft.trim() || !active) return;
     let current = true;
@@ -335,7 +291,7 @@ export function Workspace({
       request<Estimate>(sid + "/estimate", {
         access,
         method: "POST",
-        data: { prompt: draft, evidence_id: attached || null, code, adapter },
+        data: { prompt: draft, evidence_id: attached || null },
       })
         .then((quote) => {
           if (current) setEstimate(quote);
@@ -353,8 +309,7 @@ export function Workspace({
     access,
     active,
     session.stage,
-    code,
-    adapter,
+    revisionId,
     session.used,
   ]);
 
@@ -415,20 +370,6 @@ export function Workspace({
     };
   }, [active, blockPaste, integrity]);
 
-  const mountEditor: OnMount = (editor, monaco) => {
-    const block = () => blockPaste("code");
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV, block);
-    editor.addCommand(
-      monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyV,
-      block,
-    );
-    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Insert, block);
-    editor.onDidPaste(() => {
-      editor.trigger("integrity", "undo", null);
-      block();
-    });
-  };
-
   useEffect(() => {
     chatBottom.current?.scrollIntoView({
       block: "nearest",
@@ -448,22 +389,11 @@ export function Workspace({
     if (path === "/prompt") setPromptError("");
     setBusy(label);
     try {
-      await queue.current;
-      if (
-        !submissionId &&
-        (code !== session.code || adapter !== session.adapter)
-      ) {
-        await requestWhenReady(sid + "/draft", {
-          access,
-          method: "PUT",
-          data: { code, adapter, stage: session.stage },
-        });
-      }
       const result = await requestWhenReady<Session>(sid + path, {
         access,
         method: "POST",
         data: submissionId
-          ? { code, adapter, stage: session.stage, request_id: submissionId }
+          ? { revision_id: revisionId, stage: session.stage, request_id: submissionId }
           : data,
         groq:
           path === "/prompt"
@@ -498,6 +428,7 @@ export function Workspace({
         current &&
         (current.busy ||
           current.stage !== session.stage ||
+          current.revisions.at(-1)?.id !== revisionId ||
           matchedSubmission ||
           matchedPrompt)
       ) {
@@ -703,23 +634,20 @@ export function Workspace({
                 <FileCode2 size={15} /> adapter.{ext}
               </button>
             )}
-            <small>{saved}</small>
+            <small>{reconnecting ? "Reconnecting…" : "Read only"}</small>
           </div>
           <div className="protected-editor">
             <Editor
-              loading={<DoodleLoading label="Loading editor…" />}
+              loading={<DoodleLoading label="Loading code…" />}
               height="350px"
               theme="proofloop"
               beforeMount={defineEditorTheme}
-              onMount={mountEditor}
               language={session.challenge.language}
               path={sid + "/" + file + "." + ext}
               value={file === "adapter" ? adapter : code}
-              onChange={(value) => {
-                (file === "adapter" ? setAdapter : setCode)(value || "");
-              }}
               options={{
-                readOnly: disabled || (debug && file === "solution"),
+                readOnly: true,
+                domReadOnly: true,
                 editContext: false,
                 contextmenu: false,
                 dragAndDrop: false,
@@ -731,15 +659,15 @@ export function Workspace({
                 scrollBeyondLastLine: false,
                 automaticLayout: true,
                 tabSize: session.challenge.language === "python" ? 4 : 2,
-                ariaLabel: "Assessment code editor",
+                ariaLabel: "Assessment code (read only)",
               }}
             />
           </div>
           {active && (
-            <p className="assessment-paste-note" role="status">
+            <p className="assessment-code-note" role="status">
               {pasteNotice === "code"
-                ? "Paste blocked. Type edits or apply an AI proposal."
-                : "Paste disabled"}
+                ? "Paste blocked. Apply an AI proposal to change this file."
+                : "Ask the assistant for changes, then apply its proposal."}
             </p>
           )}
           <div className="editor-actions">
@@ -970,6 +898,7 @@ export function Workspace({
             modified={proposal.code}
             options={{
               readOnly: true,
+              domReadOnly: true,
               renderSideBySide: false,
               minimap: { enabled: false },
             }}
@@ -986,9 +915,7 @@ export function Workspace({
               disabled={
                 disabled ||
                 session.stage !== (proposal.stage ?? "build") ||
-                session.revisions.at(-1)?.id !== proposal.revision_id ||
-                code !== session.code ||
-                adapter !== session.adapter
+                revisionId !== proposal.revision_id
               }
               onClick={() => act("Applying proposal…", "/apply/" + proposal.id)}
             >
@@ -1016,6 +943,7 @@ export function Workspace({
             modified={file === "adapter" ? adapter : code}
             options={{
               readOnly: true,
+              domReadOnly: true,
               renderSideBySide: false,
               minimap: { enabled: false },
             }}
@@ -1034,7 +962,7 @@ export function Workspace({
             />
             <p>
               {debug
-                ? "We’ll run the final debug tests and save your score. Your submission becomes read-only."
+                ? "We’ll run the final debug tests and save your score."
                 : "A passing build opens the debug round. If any build test fails, the assessment ends and saves the points earned."}
             </p>
           </div>

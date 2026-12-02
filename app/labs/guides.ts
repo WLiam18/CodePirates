@@ -276,7 +276,7 @@ export const guides: Guide[] = [
         id: "when-the-budget-is-low",
         title: "When the budget is low",
         paragraphs: [
-          "Run the public tests and pick the failure that will tell you the most. You can continue editing and running tests after the AI budget is spent. Save the next AI request for the point where its answer changes your decision.",
+          "Run the public tests and pick the failure that will tell you the most before sending another prompt. After the AI budget is spent, you can still review proposals, run tests, and submit the current revision.",
         ],
       },
     ],

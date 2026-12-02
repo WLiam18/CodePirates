@@ -222,23 +222,20 @@ class Join(BaseModel):
         return value.strip()
 
 class Draft(BaseModel):
-    code: str = Field(max_length=16000)
-    adapter: str = Field(default="", max_length=4000)
+    code: str | None = Field(default=None, max_length=16000)
+    adapter: str | None = Field(default=None, max_length=4000)
     stage: Literal["build", "debug"] | None = None
 
 class Submission(Draft):
     request_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     stage: Literal["build", "debug"]
+    revision_id: str | None = Field(default=None, max_length=64)
 
 
 class Prompt(BaseModel):
     prompt: str = Field(min_length=1, max_length=5000)
     evidence_id: str | None = Field(default=None, max_length=60)
     request_id: str = Field(default="", max_length=64)
-
-class Estimate(Prompt):
-    code: str | None = Field(default=None, max_length=16000)
-    adapter: str | None = Field(default=None, max_length=4000)
 
 class Integrity(BaseModel):
     type: Literal["Tab switched", "Paste detected", "Paste blocked"]
@@ -394,19 +391,16 @@ def draft(key: str, payload: Draft, request: Request, access: CandidateKey = Non
     writable(record)
     if payload.stage and payload.stage != record["stage"]:
         raise HTTPException(409, "This draft belongs to the previous round.")
-    if update_draft(record, payload):
-        save(record)
+    require_saved_source(record, payload)
     return {"saved": True}
 
 
-def update_draft(record, payload):
-    field = "adapter" if record["stage"] == "debug" else "code"
-    text = getattr(payload, field)
-    if record[field] == text:
-        return False
-    record[field] = text
-    revision(record, "editor")
-    return True
+def require_saved_source(record, payload):
+    # Older clients may still send file contents. They can confirm, but cannot overwrite, the saved revision.
+    for field in ("code", "adapter"):
+        text = getattr(payload, field)
+        if text is not None and text != record[field]:
+            raise HTTPException(409, "Assessment code is read-only. Apply an AI proposal to update it.")
 
 @app.post("/v1/sessions/{key}/integrity", status_code=204)
 def integrity(key: str, payload: Integrity, request: Request, access: CandidateKey = None):
@@ -435,12 +429,8 @@ def selected_evidence(record, evidence_id):
     return []
 
 @app.post("/v1/sessions/{key}/estimate")
-def estimate(key: str, payload: Estimate, request: Request, access: CandidateKey = None):
+def estimate(key: str, payload: Prompt, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
-    if record["stage"] == "build" and payload.code is not None:
-        record["code"] = payload.code
-    if record["stage"] == "debug" and payload.adapter is not None:
-        record["adapter"] = payload.adapter
     _, receipt, _ = intelligence.context(record, payload.prompt, selected_evidence(record, payload.evidence_id))
     quote = intelligence.budget_quote(record, receipt, grading.tokens(record))
     return {"context": {"compact": receipt["compact"]}, "hint": intelligence.prompt_hint(record, payload.prompt),
@@ -458,7 +448,7 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     messages, comparison, _ = intelligence.context(record, payload.prompt, evidence)
     quote = intelligence.budget_quote(record, comparison, grading.tokens(record))
     if not quote["can_send"]:
-        raise HTTPException(409, "The remaining budget is too small for this request. Shorten the prompt or continue in the editor.")
+        raise HTTPException(409, "The remaining budget is too small for this request. Try a shorter prompt.")
     lock(record, "prompt")
     try:
         message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, quote["completion_cap"])
@@ -651,7 +641,9 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
         writable(record)
         if record["stage"] != payload.stage:
             raise HTTPException(409, "This assessment has moved to the next round. Refresh the workspace.")
-        update_draft(record, payload)
+        if payload.revision_id is not None and payload.revision_id != record["revisions"][-1]["id"]:
+            raise HTTPException(409, "The applied revision has changed. Review the current code and submit again.")
+        require_saved_source(record, payload)
         record["operation"] = {"id": payload.request_id, "kind": "submit", "final": final,
                                "until": 0, "worker": None, "attempts": 0}
         if store.save_session(record):

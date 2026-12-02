@@ -35,6 +35,16 @@ class AssessmentTests(unittest.TestCase):
         self.settings.stop()
         self.temp.cleanup()
 
+    def apply_ai(self, code, prompt="Implement this."):
+        usage = {"input": 100, "output": 50, "cached": 0}
+        with patch.object(intelligence, "generate", return_value=("Proposed change.", code, usage)):
+            response = self.client.post(self.sid + "/prompt", headers=self.headers, json={"prompt": prompt})
+        self.assertEqual(response.status_code, 200, response.text)
+        turn_id = response.json()["turns"][-1]["id"]
+        applied = self.client.post(self.sid + "/apply/" + turn_id, headers=self.headers)
+        self.assertEqual(applied.status_code, 200, applied.text)
+        return applied.json()
+
     def test_access_controls_and_provider_errors(self):
         self.assertEqual(self.client.get(self.sid).status_code, 404)
         self.assertEqual(self.client.get("/v1/evaluation").status_code, 403)
@@ -86,7 +96,8 @@ class AssessmentTests(unittest.TestCase):
     def test_submission_recovers_a_saved_revision_and_protects_the_finish(self):
         key = self.sid.rsplit("/", 1)[-1]
         code = TEMPLATES[0]["reference"]
-        draft = {"code": code, "adapter": "", "stage": "build", "request_id": str(uuid.uuid4())}
+        build = self.apply_ai(code)
+        draft = {"revision_id": build["revisions"][-1]["id"], "stage": "build", "request_id": str(uuid.uuid4())}
         adapter = runner.initial_adapter("python")
 
         def evaluate(source, repair, cases, language):
@@ -102,7 +113,10 @@ class AssessmentTests(unittest.TestCase):
         saved = store.get("sessions", key)
         saved["operation"].update(worker="former-worker", until=time.time() - 1, attempts=1)
         self.assertTrue(store.save_session(saved))
-        with patch.object(runner, "evaluate", side_effect=evaluate) as runner_call:
+        with (
+            patch.object(runner, "evaluate", side_effect=evaluate) as runner_call,
+            patch.object(grading, "laya_scores", return_value=({}, "review-required")),
+        ):
             self.assertEqual(self.client.get(self.sid, headers=self.headers).status_code, 200)
             debug = self.client.get(self.sid, headers=self.headers).json()
             self.assertEqual((debug["stage"], debug["score"]["build"]), ("debug", 30))
@@ -115,7 +129,12 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(repeated.json()["stage"], "debug")
             self.assertEqual(runner_call.call_count, 2)
 
-            repair = {"code": "ignored during debug", "adapter": adapter, "stage": "debug", "request_id": str(uuid.uuid4())}
+            forged = {"adapter": adapter, "stage": "debug", "request_id": str(uuid.uuid4())}
+            denied = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=forged)
+            self.assertEqual(denied.status_code, 409)
+            self.assertIn("read-only", denied.json()["detail"])
+            applied = self.apply_ai(adapter, "Fix the adapter.")
+            repair = {"revision_id": applied["revisions"][-1]["id"], "stage": "debug", "request_id": str(uuid.uuid4())}
             with patch("api.main.schedule_submission"):
                 waiting = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=repair).json()
             self.assertEqual(waiting["code"], code)
@@ -130,9 +149,32 @@ class AssessmentTests(unittest.TestCase):
             self.assertFalse(done["busy"])
             self.assertEqual(sum(event["type"] == "Assessment completed" for event in done["events"]), 1)
 
+    def test_candidate_code_can_only_change_by_applying_a_proposal(self):
+        initial_view = self.client.get(self.sid, headers=self.headers).json()
+        forged = {"code": TEMPLATES[0]["reference"], "stage": "build"}
+        for response in (
+            self.client.put(self.sid + "/draft", headers=self.headers, json=forged),
+            self.client.post(self.sid + "/submit", headers=self.headers,
+                             json={**forged, "request_id": str(uuid.uuid4())}),
+        ):
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("read-only", response.json()["detail"])
+        quote = lambda data: self.client.post(self.sid + "/estimate", headers=self.headers, json=data).json()
+        self.assertEqual(quote({"prompt": "Implement this."}), quote({**forged, "prompt": "Implement this."}))
+        applied = self.apply_ai(forged["code"])
+        stale = self.client.post(self.sid + "/submit", headers=self.headers,
+                                 json={"revision_id": initial_view["revisions"][-1]["id"],
+                                       "stage": "build", "request_id": str(uuid.uuid4())})
+        self.assertEqual(stale.status_code, 409)
+        current = self.client.get(self.sid, headers=self.headers).json()
+        self.assertEqual(current["code"], applied["code"])
+        self.assertEqual([item["source"] for item in current["revisions"]], ["starter", "AI proposal"])
+        self.assertFalse(current["busy"])
+
     def test_runner_failure_retries_then_unlocks_with_the_submitted_code(self):
         key = self.sid.rsplit("/", 1)[-1]
-        payload = {"code": "def solve(*args): return None", "stage": "build", "request_id": str(uuid.uuid4())}
+        applied = self.apply_ai("def solve(*args): return None")
+        payload = {"revision_id": applied["revisions"][-1]["id"], "stage": "build", "request_id": str(uuid.uuid4())}
         with patch.object(runner, "evaluate", side_effect=runner.RunnerError("test runner offline")) as failed:
             accepted = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=payload).json()
             self.assertTrue(accepted["busy"])
@@ -145,7 +187,7 @@ class AssessmentTests(unittest.TestCase):
             self.assertFalse(status["busy"])
             self.assertEqual(status["stage"], "build")
             self.assertEqual(status["submission"]["state"], "failed")
-            self.assertEqual(status["code"], payload["code"])
+            self.assertEqual(status["code"], applied["code"])
             self.assertEqual(failed.call_count, 2)
 
     @unittest.skipUnless(os.getenv("TEST_DOCKER") == "1", "Enable integration runner with TEST_DOCKER=1")
@@ -153,17 +195,15 @@ class AssessmentTests(unittest.TestCase):
         code = TEMPLATES[0]["reference"]
         bad = "def solve(retry_at, now, attempts_remaining):\n    return None"
         client = self.client
-        draft = lambda source, adapter="": client.put(self.sid + "/draft", headers=self.headers, json={"code": source, "adapter": adapter})
         post = lambda action: client.post(self.sid + action, headers=self.headers)
-        self.assertEqual(draft(bad).status_code, 200)
+        self.apply_ai(bad)
         failed = post("/run").json()
         self.assertLess(failed["published_runs"][-1]["counts"]["passed"], 4)
-        self.assertEqual(draft(code).status_code, 200)
+        self.apply_ai(code, "Complete it.")
         injected = post("/submit").json()
         self.assertEqual(injected["stage"], "debug")
         self.assertEqual(injected["score"]["build"], 30)
         self.assertLess(injected["published_runs"][-1]["counts"]["passed"], 4)
-        self.assertEqual(draft(bad, injected["adapter"]).status_code, 200)
         self.assertEqual(client.get(self.sid, headers=self.headers).json()["code"], code)
         failure_id = next(row["id"] for row in injected["published_runs"][-1]["cases"] if not row["passed"])
         payload = {"prompt": "The Due now test failed: actual None instead of expected 0. Change only the adapter and preserve exhausted retries.",
@@ -176,8 +216,8 @@ class AssessmentTests(unittest.TestCase):
             self.assertNotIn("context", turn)
             self.assertEqual(turn["usage"], {"input": 420, "output": 80})
             self.assertEqual(turn["evidence"][0]["run_id"], injected["published_runs"][-1]["id"])
-            self.assertEqual(repaired.json()["used"], 500)
-            self.assertEqual(client.post(self.sid + "/prompt", headers=self.headers, json=payload).json()["used"], 500)
+            self.assertEqual(repaired.json()["used"], 800)
+            self.assertEqual(client.post(self.sid + "/prompt", headers=self.headers, json=payload).json()["used"], 800)
             generator.assert_called_once()
             self.assertIn('"editable_file": "adapter"', generator.call_args.args[0][-1]["content"])
         applied = post("/apply/" + turn["id"])
@@ -191,7 +231,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertNotIn("debug_results", complete)
         auth = {"X-Workspace-Key": "local-integration-test"}
         reviewer = client.get("/v1/evaluation/" + complete["id"], headers=auth).json()
-        self.assertIn("saved", reviewer["turns"][0]["context"])
+        self.assertIn("saved", reviewer["turns"][-1]["context"])
         self.assertEqual(reviewer["token_metrics"]["cache_hits"], 10)
         edited = client.put("/v1/evaluation/" + complete["id"] + "/rubric/contract", headers=auth,
                             json={"level": 1, "reason": "The evaluator observed partial evidence."}).json()
@@ -201,7 +241,7 @@ class AssessmentTests(unittest.TestCase):
         workbook = load_workbook(io.BytesIO(response.content))
         self.assertEqual(workbook.sheetnames, ["Scorecards", "Token analytics", "Rubric evidence"])
         self.assertEqual(workbook["Scorecards"]["H2"].value, 65)
-        self.assertEqual(workbook["Token analytics"]["K2"].value, "debug")
+        self.assertEqual(workbook["Token analytics"]["K4"].value, "debug")
         self.assertEqual(workbook["Rubric evidence"]["N6"].value, "Due now")
 
     @unittest.skipUnless(os.getenv("TEST_DOCKER") == "1", "Enable integration runner with TEST_DOCKER=1")
