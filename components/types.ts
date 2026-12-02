@@ -65,6 +65,7 @@ export type Context = {
 };
 export type Turn = {
   id: string;
+  request_id?: string;
   at: number;
   prompt: string;
   message: string;
@@ -132,6 +133,12 @@ export type Session = Omit<Summary, "saved" | "token_metrics"> & {
   can_use_ai: boolean;
   model: string;
   busy: boolean;
+  server_now?: number;
+  submission?: {
+    id: string;
+    state: "working" | "done" | "failed";
+    error?: string;
+  };
   turns: Turn[];
   revisions: Revision[];
   published_runs: Run[];
@@ -268,9 +275,16 @@ export async function requestWhenReady<T>(
     try {
       return await request<T>(path, options);
     } catch (error) {
-      if (!(error instanceof RequestError) || error.status !== 503 || !error.retryAfter || attempt >= 8)
+      if (
+        !(error instanceof RequestError) ||
+        error.status !== 503 ||
+        !error.retryAfter ||
+        attempt >= 8
+      )
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, error.retryAfter * 1000));
+      await new Promise((resolve) =>
+        setTimeout(resolve, error.retryAfter * 1000),
+      );
     }
   }
 }

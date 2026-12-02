@@ -1,6 +1,8 @@
 import io
 import os
 import tempfile
+import time
+import uuid
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -80,6 +82,71 @@ class AssessmentTests(unittest.TestCase):
         self.assertGreaterEqual(quote["input_reserve"], comparison["compact"] + 132)
         self.assertLessEqual(quote["input_reserve"] + quote["completion_cap"], quote["remaining"])
         self.assertFalse(intelligence.budget_quote(record, comparison, record["challenge"]["budget"])["can_send"])
+
+    def test_submission_recovers_a_saved_revision_and_protects_the_finish(self):
+        key = self.sid.rsplit("/", 1)[-1]
+        code = TEMPLATES[0]["reference"]
+        draft = {"code": code, "adapter": "", "stage": "build", "request_id": str(uuid.uuid4())}
+        adapter = runner.initial_adapter("python")
+
+        def evaluate(source, repair, cases, language):
+            self.assertEqual(source, code)
+            return [{**case, "actual": case["expected"], "error": None, "passed": repair == adapter} for case in cases]
+
+        with patch("api.main.schedule_submission"):
+            waiting = self.client.post(self.sid + "/submit", headers=self.headers, json=draft).json()
+        self.assertTrue(waiting["busy"])
+        self.assertEqual(waiting["code"], code)
+        self.assertEqual(waiting["submission"], {"id": draft["request_id"], "state": "working"})
+
+        saved = store.get("sessions", key)
+        saved["operation"].update(worker="former-worker", until=time.time() - 1, attempts=1)
+        self.assertTrue(store.save_session(saved))
+        with patch.object(runner, "evaluate", side_effect=evaluate) as runner_call:
+            self.assertEqual(self.client.get(self.sid, headers=self.headers).status_code, 200)
+            debug = self.client.get(self.sid, headers=self.headers).json()
+            self.assertEqual((debug["stage"], debug["score"]["build"]), ("debug", 30))
+            self.assertEqual(debug["submission"]["state"], "done")
+            self.assertEqual(runner_call.call_count, 2)
+            stale = self.client.put(self.sid + "/draft", headers=self.headers,
+                                    json={"code": code, "adapter": adapter, "stage": "build"})
+            self.assertEqual(stale.status_code, 409)
+            repeated = self.client.post(self.sid + "/submit", headers=self.headers, json=draft)
+            self.assertEqual(repeated.json()["stage"], "debug")
+            self.assertEqual(runner_call.call_count, 2)
+
+            repair = {"code": "ignored during debug", "adapter": adapter, "stage": "debug", "request_id": str(uuid.uuid4())}
+            with patch("api.main.schedule_submission"):
+                waiting = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=repair).json()
+            self.assertEqual(waiting["code"], code)
+            self.assertEqual(waiting["adapter"], adapter)
+            saved = store.get("sessions", key)
+            saved["deadline"] = time.time() - 1
+            self.assertTrue(store.save_session(saved))
+            self.client.get(self.sid, headers=self.headers)
+            done = self.client.get(self.sid, headers=self.headers).json()
+            self.assertEqual((done["stage"], done["score"]["debug"]), ("complete", 20))
+            self.assertEqual(done["submission"], {"id": repair["request_id"], "state": "done"})
+            self.assertFalse(done["busy"])
+            self.assertEqual(sum(event["type"] == "Assessment completed" for event in done["events"]), 1)
+
+    def test_runner_failure_retries_then_unlocks_with_the_submitted_code(self):
+        key = self.sid.rsplit("/", 1)[-1]
+        payload = {"code": "def solve(*args): return None", "stage": "build", "request_id": str(uuid.uuid4())}
+        with patch.object(runner, "evaluate", side_effect=runner.RunnerError("test runner offline")) as failed:
+            accepted = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=payload).json()
+            self.assertTrue(accepted["busy"])
+            queued = store.get("sessions", key)
+            self.assertEqual(queued["operation"]["attempts"], 1)
+            queued["operation"]["until"] = 0
+            self.assertTrue(store.save_session(queued))
+            self.client.get(self.sid, headers=self.headers)
+            status = self.client.get(self.sid, headers=self.headers).json()
+            self.assertFalse(status["busy"])
+            self.assertEqual(status["stage"], "build")
+            self.assertEqual(status["submission"]["state"], "failed")
+            self.assertEqual(status["code"], payload["code"])
+            self.assertEqual(failed.call_count, 2)
 
     @unittest.skipUnless(os.getenv("TEST_DOCKER") == "1", "Enable integration runner with TEST_DOCKER=1")
     def test_real_build_debug_export_and_review(self):

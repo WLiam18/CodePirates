@@ -2,18 +2,24 @@ import asyncio
 import contextlib
 import copy
 import hmac
+import logging
 import os
 import secrets
 import time
 import uuid
+from threading import Event, Thread
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import accounts, drives, google_login, grading, intelligence, notifications, operations, races, runner, store, training
 from .race_updates import RaceUpdates
 from .catalog import COMMON_RUBRIC
+
+logger = logging.getLogger(__name__)
+SUBMISSION_LEASE = 30
+SUBMISSION_MAX_TRIES = 3
 
 def identifier():
     return uuid.uuid4().hex
@@ -59,15 +65,19 @@ def summary(record, evaluator=True):
 def view(record, evaluator=False):
     fields = ("code", "adapter", "revisions", "published_runs", "events")
     result = {**summary(record, evaluator=evaluator), **{key: record[key] for key in fields},
-              "busy": bool(record["operation"] and record["operation"]["until"] > time.time()),
+              "busy": bool(active_operation(record)), "server_now": time.time(),
               "can_use_ai": bool(os.getenv("GROQ_API_KEY")), "model": intelligence.MODEL,
               "checkpoints": {name: record.get(name + "_revision") for name in ("build", "debug")},
               "build_counts": counts(record["build_results"]), "debug_counts": counts(record["debug_results"])}
+    queued = queued_submission(record)
+    if queued or record.get("last_submission"):
+        result["submission"] = ({"id": queued["id"], "state": "working"}
+                                if queued else record["last_submission"])
     if evaluator:
         result.update(turns=record["turns"], compaction=record["compaction"], build_results=record["build_results"],
                       debug_results=record["debug_results"], note=record.get("note", ""))
     else:
-        public_turn_fields = ("id", "at", "prompt", "message", "code", "model", "revision_id", "evidence", "stage")
+        public_turn_fields = ("id", "request_id", "at", "prompt", "message", "code", "model", "revision_id", "evidence", "stage")
         result["turns"] = [{**{key: turn[key] for key in public_turn_fields if key in turn},
                             "usage": {key: turn["usage"][key] for key in ("input", "output")}} for turn in record["turns"]]
     return result
@@ -105,8 +115,13 @@ def expire(record):
             return expire(lookup("sessions", record["id"]))
     return record
 
+def queued_submission(record):
+    operation = record.get("operation")
+    return operation if operation and operation["kind"] == "submit" and "final" in operation else None
+
+
 def active_operation(record):
-    return record["operation"] and record["operation"]["until"] > time.time()
+    return queued_submission(record) or (record["operation"] and record["operation"]["until"] > time.time())
 
 def writable(record):
     if record["stage"] in ("complete", "expired"):
@@ -209,6 +224,12 @@ class Join(BaseModel):
 class Draft(BaseModel):
     code: str = Field(max_length=16000)
     adapter: str = Field(default="", max_length=4000)
+    stage: Literal["build", "debug"] | None = None
+
+class Submission(Draft):
+    request_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    stage: Literal["build", "debug"]
+
 
 class Prompt(BaseModel):
     prompt: str = Field(min_length=1, max_length=5000)
@@ -220,7 +241,7 @@ class Estimate(Prompt):
     adapter: str | None = Field(default=None, max_length=4000)
 
 class Integrity(BaseModel):
-    type: Literal["Tab switched", "Paste detected"]
+    type: Literal["Tab switched", "Paste detected", "Paste blocked"]
 
 class Notes(BaseModel):
     note: str = Field(max_length=3000)
@@ -361,27 +382,40 @@ def candidate_attempt(session_id: str, request: Request):
     return {"access": record["access"], "session": view(expire(record))}
 
 @app.get("/v1/sessions/{key}")
-def read(key: str, request: Request, access: CandidateKey = None):
-    return view(session(key, access, request))
+def read(key: str, request: Request, tasks: BackgroundTasks, access: CandidateKey = None):
+    record = session(key, access, request)
+    schedule_submission(tasks, record)
+    return view(record)
 
 @app.put("/v1/sessions/{key}/draft")
 def draft(key: str, payload: Draft, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
     writable(record)
-    code = record["code"] if record["stage"] == "debug" else payload.code
-    adapter = payload.adapter if record["stage"] == "debug" else record["adapter"]
-    if code != record["code"] or adapter != record["adapter"]:
-        record.update(code=code, adapter=adapter)
-        revision(record, "editor")
+    if payload.stage and payload.stage != record["stage"]:
+        raise HTTPException(409, "This draft belongs to the previous round.")
+    if update_draft(record, payload):
         save(record)
     return {"saved": True}
 
+
+def update_draft(record, payload):
+    field = "adapter" if record["stage"] == "debug" else "code"
+    text = getattr(payload, field)
+    if record[field] == text:
+        return False
+    record[field] = text
+    revision(record, "editor")
+    return True
+
 @app.post("/v1/sessions/{key}/integrity", status_code=204)
 def integrity(key: str, payload: Integrity, request: Request, access: CandidateKey = None):
-    record = session(key, access, request)
-    if len(record["events"]) < 500 and record["stage"] in ("build", "debug") and not active_operation(record):
+    for _ in range(3):
+        record = session(key, access, request)
+        if len(record["events"]) >= 500 or record["stage"] not in ("build", "debug") or active_operation(record):
+            break
         event(record, payload.type)
-        save(record)
+        if store.save_session(record):
+            break
     return Response(status_code=204)
 
 def public_results(rows):
@@ -430,6 +464,9 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     except intelligence.AIError as error:
         clear(record)
         raise HTTPException(error.status, str(error), headers=error.headers) from error
+    except Exception:
+        clear(record)
+        raise
     if record["stage"] == "debug" and len(code) > 4000:
         message, code = "The proposed adapter exceeded the file limit. Ask for a smaller repair.", ""
     turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,
@@ -461,7 +498,6 @@ def run_suite(record, cases, adapter=None):
     try:
         return runner.evaluate(record["code"], record["adapter"] if adapter is None else adapter, cases, record["challenge"]["language"])
     except runner.RunnerError as error:
-        clear(record)
         raise HTTPException(503, str(error)) from error
 
 def log_run(record, rows, label):
@@ -475,15 +511,16 @@ def run(key: str, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
     lock(record, "run")
     suite = [row for row in record["challenge"]["cases"] if not row["hidden"] and (record["stage"] != "debug" or row["debug"])]
-    log_run(record, run_suite(record, suite), "Public tests run")
+    try:
+        log_run(record, run_suite(record, suite), "Public tests run")
+    except Exception:
+        clear(record)
+        raise
     record["operation"] = None
     save(record)
     return view(record)
 
-@app.post("/v1/sessions/{key}/submit")
-def submit(key: str, request: Request, final: bool = False, access: CandidateKey = None):
-    record = session(key, access, request)
-    lock(record, "submit")
+def grade_submission(record, final):
     cases = record["challenge"]["cases"]
     if record["stage"] == "build":
         results = run_suite(record, cases)
@@ -518,9 +555,108 @@ def submit(key: str, request: Request, final: bool = False, access: CandidateKey
         record["graded_rubric"], record["laya_status"] = grading.rubric_score(record)
         record["graded_turn_count"] = len(record["turns"])
         event(record, "Assessment completed")
+
+def schedule_submission(tasks, record):
+    operation = queued_submission(record)
+    if operation and operation["until"] <= time.time():
+        tasks.add_task(process_submission, record["id"], operation["id"])
+
+
+def refresh_submission_lease(key, owner, stop):
+    while not stop.wait(8):
+        try:
+            current = store.get("sessions", key)
+            operation = current and queued_submission(current)
+            if not operation or operation.get("worker") != owner:
+                return
+            operation["until"] = time.time() + SUBMISSION_LEASE
+            store.save_session(current)
+        except Exception:
+            logger.warning("Could not renew the assessment submission lease.")
+
+
+def complete_submission(current, request_id, result=None, error=None):
+    outcome = {"id": request_id, "state": "failed" if error else "done"}
+    if error:
+        outcome["error"] = error
+    record = result if result is not None else current
+    record["_revision"] = current["_revision"]
+    record["last_submission"] = outcome
+    record.setdefault("submission_receipts", []).append(request_id)
     record["operation"] = None
-    save(record, notify_completion=record["stage"] == "complete")
-    return view(record)
+    store.save_session(record, notify_completion=record["stage"] == "complete")
+
+
+def process_submission(key, request_id):
+    record = store.get("sessions", key)
+    operation = record and queued_submission(record)
+    if not operation or operation["id"] != request_id or operation["until"] > time.time():
+        return
+    if operation["attempts"] >= SUBMISSION_MAX_TRIES:
+        complete_submission(record, request_id, error="Evaluation interrupted. Your revision is saved. Try submitting again.")
+        return
+    worker = identifier()
+    operation.update(worker=worker, until=time.time() + SUBMISSION_LEASE, attempts=operation["attempts"] + 1)
+    if not store.save_session(record):
+        return
+    stop = Event()
+    heartbeat = Thread(target=refresh_submission_lease, args=(key, worker, stop), daemon=True)
+    heartbeat.start()
+    error = None
+    retry = False
+    try:
+        grade_submission(record, operation["final"])
+    except HTTPException as failure:
+        error = "The test runner couldn’t finish. Your revision is saved. Try submitting again."
+        retry = failure.status_code == 503 and operation["attempts"] < 2
+    except Exception:
+        logger.exception("Assessment evaluation interrupted.")
+        error = "Evaluation interrupted. Your revision is saved. Try submitting again."
+    finally:
+        stop.set()
+        heartbeat.join()
+    current = store.get("sessions", key)
+    current_operation = current and queued_submission(current)
+    if not current_operation or current_operation.get("worker") != worker:
+        return
+    if retry:
+        current_operation.update(worker=None, until=time.time() + 3)
+        store.save_session(current)
+    else:
+        complete_submission(current, request_id, result=None if error else record, error=error)
+
+
+@app.post("/v1/sessions/{key}/submit")
+def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = False,
+           access: CandidateKey = None, payload: Submission | None = None):
+    if payload is None:
+        record = session(key, access, request)
+        lock(record, "submit")
+        try:
+            grade_submission(record, final)
+        except Exception:
+            clear(record)
+            raise
+        record["operation"] = None
+        save(record, notify_completion=record["stage"] == "complete")
+        return view(record)
+
+    for _ in range(4):
+        record = session(key, access, request)
+        operation = queued_submission(record)
+        if operation or payload.request_id in record.get("submission_receipts", []):
+            schedule_submission(tasks, record)
+            return view(record)
+        writable(record)
+        if record["stage"] != payload.stage:
+            raise HTTPException(409, "This assessment has moved to the next round. Refresh the workspace.")
+        update_draft(record, payload)
+        record["operation"] = {"id": payload.request_id, "kind": "submit", "final": final,
+                               "until": 0, "worker": None, "attempts": 0}
+        if store.save_session(record):
+            schedule_submission(tasks, record)
+            return view(record)
+    raise HTTPException(409, "The assessment changed while submitting. Try again.")
 
 @app.get("/v1/evaluation")
 def evaluation(request: Request, key: AdminKey = None, drive_id: str | None = None):
@@ -535,8 +671,10 @@ def download(request: Request, key: AdminKey = None, drive_id: str | None = None
                     headers={"Content-Disposition": 'attachment; filename="proofloop-scorecards.xlsx"'})
 
 @app.get("/v1/evaluation/{session_id}")
-def review(session_id: str, request: Request, key: AdminKey = None):
-    return view(review_record(request, key, session_id), evaluator=True)
+def review(session_id: str, request: Request, tasks: BackgroundTasks, key: AdminKey = None):
+    record = review_record(request, key, session_id)
+    schedule_submission(tasks, record)
+    return view(record, evaluator=True)
 
 @app.put("/v1/evaluation/{session_id}/note")
 def note(session_id: str, payload: Notes, request: Request, key: AdminKey = None):

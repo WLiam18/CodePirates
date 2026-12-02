@@ -84,6 +84,8 @@ Use **Placement drives** when hiring teams want to run a scheduled batch:
 3. Check submission against all tests. A full pass freezes the build revision and injects the configured regression into the editable postprocessor. The debug suite includes regression and ordinary behavior checks.
 4. Attach the reproduced public failure to a debug prompt, describe the mismatch, inspect the proposed adapter repair, and resubmit. The passing solution is frozen during debugging. The evaluator can inspect both checkpoints, prompt evidence, adjustment history, test results, and token receipts.
 
+The assessment editor and prompt composer block pasted text and log the attempt without collecting clipboard contents. Candidates can type edits and apply AI proposals. Submitting saves the on-screen revision before evaluating it. Reloading the attempt resumes progress, and retrying the same request ID reuses its saved result. If the isolated test runner is temporarily unavailable, ProofLoop retries and keeps the submitted revision available.
+
 ### Prompt Circuit
 
 Sign in as a candidate and open **Prompt Circuit** from **My assessments**. Pick one of three cars and take an untimed solo practice lap or host a two-player duel. Share the six-character code or invite link with another candidate to fill the second seat. The **Garage** link saves your seat in the current tab, so **Resume room** restores the same driver and host role. **PromptProof Labs** is also available from **My assessments**.

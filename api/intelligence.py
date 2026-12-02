@@ -3,9 +3,10 @@ import json
 import logging
 import os
 import re
+from concurrent.futures import Future
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Thread
 
 import httpx
 from openai_harmony import (
@@ -191,12 +192,34 @@ def generate(messages, key, maximum):
         logging.getLogger(__name__).warning("Groq request failed (%s)", type(error).__name__)
         raise AIError("Groq did not complete the request. Try again shortly.") from error
 
-_laya_lock = Lock()
+_laya_slot = BoundedSemaphore(1)
 
 @lru_cache(maxsize=1)
 def laya_agent():
     import laya
     return laya.Agent(os.getenv("LAYA_MODEL", "convaiinnovations/laya"), vegaml=False)
+
+def laya_predict(state, questions):
+    if not _laya_slot.acquire(timeout=2):
+        raise TimeoutError("The local grader is busy.")
+    pending = Future()
+
+    def predict():
+        try:
+            pending.set_result(laya_agent().predict(state, questions)["answers"])
+        except Exception as error:
+            pending.set_exception(error)
+        finally:
+            _laya_slot.release()
+
+    worker = Thread(target=predict, daemon=True)
+    try:
+        worker.start()
+    except RuntimeError:
+        _laya_slot.release()
+        raise
+    return pending.result(timeout=35)
+
 
 def laya_scores(challenge, initial, followup):
     if not initial and not followup:
@@ -221,8 +244,7 @@ def laya_scores(challenge, initial, followup):
             "criteria": dict(zip(anchors, row["anchors"])),
         }
     try:
-        with _laya_lock:
-            result = laya_agent().predict(json.dumps(state, ensure_ascii=False), questions)["answers"]
+        result = laya_predict(json.dumps(state, ensure_ascii=False), questions)
         scores = {}
         for key, answer in result.items():
             probabilities = answer.get("probabilities") or {}

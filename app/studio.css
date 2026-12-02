@@ -1758,3 +1758,18 @@
 .candidate-practice-links .studio-btn svg:last-child {
   margin-left: auto;
 }
+
+.protected-editor {
+  min-width: 0;
+  background: linear-gradient(150deg, #eae4fb 0%, #f5eef7 48%, #fff8e9 100%);
+}
+
+.assessment-paste-note {
+  margin: 0;
+  min-height: 29px;
+  padding: 5px 10px;
+  background: #f9f6fd;
+  border-bottom: 1px solid var(--rule);
+  color: #5e5271;
+  font-size: 12px;
+}

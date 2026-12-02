@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { loader, type Monaco } from "@monaco-editor/react";
+import { loader, type Monaco, type OnMount } from "@monaco-editor/react";
 import {
   Bot,
   Check,
@@ -32,6 +32,8 @@ import {
   json,
   languageName,
   request,
+  requestWhenReady,
+  RequestError,
   stageName,
   time,
 } from "./types";
@@ -73,7 +75,8 @@ function defineEditorTheme(monaco: Monaco) {
       { token: "number", foreground: "924130" },
     ],
     colors: {
-      "editor.background": "#FFFCF7",
+      "editor.background": "#FFFFFF70",
+      "editorGutter.background": "#FFFFFF70",
       "editor.foreground": "#252438",
       "editor.lineHighlightBackground": "#F2EEFA",
       "editorLineNumber.foreground": "#706880",
@@ -165,11 +168,18 @@ export function Workspace({
   const [snapshot, setSnapshot] = useState<Revision>();
   const [busy, setBusy] = useState("");
   const [saved, setSaved] = useState("Saved");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(incoming.submission?.error || "");
   const [promptError, setPromptError] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const [clock, setClock] = useState(Date.now());
+  const [clock, setClock] = useState(Date.now);
+  const [clockOffset, setClockOffset] = useState(() =>
+    incoming.server_now ? incoming.server_now * 1000 - Date.now() : 0,
+  );
+  const [pasteNotice, setPasteNotice] = useState<"code" | "prompt">();
   const queue = useRef(Promise.resolve());
+  const actionInFlight = useRef(false);
+  const awaitingPrompt = useRef<string | null>(null);
+  const workspace = useRef<HTMLDivElement>(null);
   const chatBottom = useRef<HTMLDivElement>(null);
   const sid = "/sessions/" + credentials.id;
   const access = credentials.access;
@@ -177,25 +187,41 @@ export function Workspace({
   const latest = session.published_runs.at(-1);
   const seconds = Math.max(
     0,
-    Math.ceil((session.deadline * 1000 - clock) / 1000),
+    Math.ceil((session.deadline * 1000 - clock - clockOffset) / 1000),
   );
   const timer =
     String(Math.floor(seconds / 60)).padStart(2, "0") +
     ":" +
     String(seconds % 60).padStart(2, "0");
 
-  function receive(next: Session) {
-    if (next.stage !== session.stage && next.stage === "debug") {
-      setFile("adapter");
-      setAttached("");
-      setProposal(undefined);
-    }
-    setSession(next);
-    setCode(next.code);
-    setAdapter(next.adapter);
-    setSaved("Saved");
-    update(next);
-  }
+  const timedOut = seconds <= 0;
+  const receive = useCallback(
+    (next: Session) => {
+      if (next.stage !== session.stage && next.stage === "debug") {
+        setFile("adapter");
+        setAttached("");
+        setProposal(undefined);
+      }
+      setSession(next);
+      setCode(next.code);
+      setAdapter(next.adapter);
+      if (
+        awaitingPrompt.current &&
+        next.turns.some((turn) => turn.request_id === awaitingPrompt.current)
+      ) {
+        setDraft("");
+        setAttached("");
+        setPromptError("");
+        awaitingPrompt.current = null;
+      }
+      setSaved("Saved");
+      const now = Date.now();
+      if (next.server_now) setClockOffset(next.server_now * 1000 - now);
+      setClock(now);
+      update(next);
+    },
+    [session.stage, update],
+  );
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(Date.now()), 1000);
@@ -203,29 +229,74 @@ export function Workspace({
   }, []);
 
   useEffect(() => {
-    if ((!session.busy && seconds > 0) || !active || busy) return;
-    const id = window.setTimeout(
-      () =>
-        request<Session>(sid, { access })
-          .then(receive)
-          .catch((e) => setError(e.message)),
-      session.busy ? 2500 : 100,
-    );
-    return () => window.clearTimeout(id);
-    // The clock and server operation state drive polling.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.busy, seconds, active, busy, sid, access]);
+    if (!active || (!session.busy && !timedOut) || busy) return;
+    const controller = new AbortController();
+    let timer: number;
+
+    async function poll() {
+      try {
+        const next = await request<Session>(sid, {
+          access,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || actionInFlight.current) return;
+        receive(next);
+        if (
+          next.submission?.state === "failed" &&
+          session.submission?.state === "working"
+        ) {
+          setError(
+            next.submission.error ||
+              "Evaluation interrupted. Try submitting again.",
+          );
+        }
+        if (next.busy) timer = window.setTimeout(poll, 1600);
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if (
+          failure instanceof RequestError &&
+          [401, 403, 404].includes(failure.status ?? 0)
+        ) {
+          setError(failure.message);
+          return;
+        }
+        setSaved("Reconnecting…");
+        timer = window.setTimeout(
+          poll,
+          failure instanceof RequestError && failure.retryAfter
+            ? failure.retryAfter * 1000
+            : 2200,
+        );
+      }
+    }
+
+    timer = window.setTimeout(poll, session.busy ? 1000 : 100);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [
+    access,
+    active,
+    busy,
+    receive,
+    session.busy,
+    session.submission?.state,
+    sid,
+    timedOut,
+  ]);
 
   useEffect(() => {
     if (
       !active ||
       busy ||
       session.busy ||
-      seconds <= 0 ||
+      timedOut ||
       (session.code === code && session.adapter === adapter)
     )
       return;
     const id = window.setTimeout(() => {
+      if (actionInFlight.current) return;
       setSaved("Saving…");
       queue.current = queue.current
         .catch(() => {})
@@ -233,7 +304,8 @@ export function Workspace({
           await request(sid + "/draft", {
             access,
             method: "PUT",
-            data: { code, adapter },
+            data: { code, adapter, stage: session.stage },
+            signal: AbortSignal.timeout(12000),
           });
           setSession((previous) => ({ ...previous, code, adapter }));
           setSaved("Saved");
@@ -246,12 +318,13 @@ export function Workspace({
     adapter,
     session.code,
     session.adapter,
+    session.stage,
     session.busy,
     busy,
     active,
     sid,
     access,
-    seconds > 0,
+    timedOut,
   ]);
 
   useEffect(() => {
@@ -285,26 +358,76 @@ export function Workspace({
     session.used,
   ]);
 
-  useEffect(() => {
-    if (!active) return;
-    function log(type: string) {
+  const integrity = useCallback(
+    (type: "Tab switched" | "Paste blocked") => {
+      if (!active) return;
       request(sid + "/integrity", {
         access,
         method: "POST",
         data: { type },
       }).catch(() => {});
-    }
+    },
+    [access, active, sid],
+  );
+
+  const blockPaste = useCallback(
+    (field: "code" | "prompt") => {
+      setPasteNotice(field);
+      integrity("Paste blocked");
+    },
+    [integrity],
+  );
+
+  useEffect(() => {
+    const root = workspace.current;
+    if (!root || !active) return;
     const visibility = () => {
-      if (document.hidden) log("Tab switched");
+      if (document.hidden) integrity("Tab switched");
     };
-    const paste = () => log("Paste detected");
+    function intercept(event: Event) {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const field = target.closest(".protected-editor")
+        ? "code"
+        : target.closest(".composer textarea")
+          ? "prompt"
+          : null;
+      if (!field) return;
+      if (
+        event.type === "beforeinput" &&
+        !/^(?:insertFromPaste|insertFromDrop)/.test(
+          (event as InputEvent).inputType,
+        )
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      blockPaste(field);
+    }
+    const events = ["paste", "drop", "beforeinput"];
+    events.forEach((event) => root.addEventListener(event, intercept, true));
     document.addEventListener("visibilitychange", visibility);
-    document.addEventListener("paste", paste);
     return () => {
+      events.forEach((event) =>
+        root.removeEventListener(event, intercept, true),
+      );
       document.removeEventListener("visibilitychange", visibility);
-      document.removeEventListener("paste", paste);
     };
-  }, [access, sid, active]);
+  }, [active, blockPaste, integrity]);
+
+  const mountEditor: OnMount = (editor, monaco) => {
+    const block = () => blockPaste("code");
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV, block);
+    editor.addCommand(
+      monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyV,
+      block,
+    );
+    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Insert, block);
+    editor.onDidPaste(() => {
+      editor.trigger("integrity", "undo", null);
+      block();
+    });
+  };
 
   useEffect(() => {
     chatBottom.current?.scrollIntoView({
@@ -314,36 +437,87 @@ export function Workspace({
   }, [session.turns.length]);
 
   async function act(label: string, path: string, data?: unknown) {
-    if (busy || session.busy) return;
+    if (actionInFlight.current || disabled) return;
+    actionInFlight.current = true;
+    const submissionId = path.startsWith("/submit")
+      ? crypto.randomUUID()
+      : null;
+    if (path === "/prompt")
+      awaitingPrompt.current = (data as { request_id: string }).request_id;
     setError("");
     if (path === "/prompt") setPromptError("");
     setBusy(label);
     try {
       await queue.current;
-      if (code !== session.code || adapter !== session.adapter) {
-        await request(sid + "/draft", {
+      if (
+        !submissionId &&
+        (code !== session.code || adapter !== session.adapter)
+      ) {
+        await requestWhenReady(sid + "/draft", {
           access,
           method: "PUT",
-          data: { code, adapter },
+          data: { code, adapter, stage: session.stage },
         });
       }
-      const result = await request<Session>(sid + path, {
+      const result = await requestWhenReady<Session>(sid + path, {
         access,
         method: "POST",
-        data,
-        groq: sessionStorage.getItem("proofloop-groq") || undefined,
+        data: submissionId
+          ? { code, adapter, stage: session.stage, request_id: submissionId }
+          : data,
+        groq:
+          path === "/prompt"
+            ? sessionStorage.getItem("proofloop-groq") || undefined
+            : undefined,
       });
       receive(result);
+      if (submissionId && result.submission?.state === "failed")
+        setError(result.submission.error || "");
       if (path === "/prompt") {
         setDraft("");
         setAttached("");
       }
       if (path.startsWith("/apply")) setProposal(undefined);
     } catch (failure) {
-      const message = (failure as Error).message;
-      if (path === "/prompt") setPromptError(message);
-      else setError(message);
+      const problem = failure as Error;
+      const mayHaveReachedServer =
+        !(failure instanceof RequestError) ||
+        failure.status === 409 ||
+        (failure.status ?? 0) >= 500;
+      const current = mayHaveReachedServer
+        ? await request<Session>(sid, { access }).catch(() => null)
+        : null;
+      const matchedSubmission = Boolean(
+        submissionId && current?.submission?.id === submissionId,
+      );
+      const promptId = path === "/prompt" ? awaitingPrompt.current : null;
+      const matchedPrompt = Boolean(
+        promptId && current?.turns.some((turn) => turn.request_id === promptId),
+      );
+      if (
+        current &&
+        (current.busy ||
+          current.stage !== session.stage ||
+          matchedSubmission ||
+          matchedPrompt)
+      ) {
+        receive(current);
+      }
+      if (matchedPrompt) {
+        setDraft("");
+        setAttached("");
+      } else if (
+        matchedSubmission ||
+        (submissionId && current && current.stage !== session.stage)
+      ) {
+        setError(current?.submission?.error || "");
+      } else if (path === "/prompt") {
+        setPromptError(problem.message);
+      } else {
+        setError(problem.message);
+      }
     } finally {
+      actionInFlight.current = false;
       setBusy("");
     }
   }
@@ -357,13 +531,20 @@ export function Workspace({
       });
   }
 
-  const disabled = !!busy || session.busy || !active || seconds === 0;
+  const disabled = !!busy || session.busy || !active || timedOut;
+  const runningLabel =
+    busy ||
+    (session.submission?.state === "working"
+      ? "Submission received. Evaluating your revision…"
+      : session.busy
+        ? "Waiting for the assessment to finish…"
+        : "");
   const debug = session.stage === "debug";
   const ext = session.challenge.language === "javascript" ? "js" : "py";
   const allPassed = latest && latest.counts.passed === latest.counts.total;
 
   return (
-    <div className="assessment">
+    <div className="assessment" ref={workspace}>
       <header className="assessment-heading">
         <div className="assessment-identity">
           <h1>{session.challenge.title}</h1>
@@ -524,28 +705,43 @@ export function Workspace({
             )}
             <small>{saved}</small>
           </div>
-          <Editor
-            loading={<DoodleLoading label="Loading editor…" />}
-            height="350px"
-            theme="proofloop"
-            beforeMount={defineEditorTheme}
-            language={session.challenge.language}
-            path={sid + "/" + file + "." + ext}
-            value={file === "adapter" ? adapter : code}
-            onChange={(value) =>
-              (file === "adapter" ? setAdapter : setCode)(value || "")
-            }
-            options={{
-              readOnly: disabled || (debug && file === "solution"),
-              minimap: { enabled: false },
-              fontSize: 14,
-              padding: { top: 15 },
-              scrollBeyondLastLine: false,
-              automaticLayout: true,
-              tabSize: session.challenge.language === "python" ? 4 : 2,
-              ariaLabel: "Assessment code editor",
-            }}
-          />
+          <div className="protected-editor">
+            <Editor
+              loading={<DoodleLoading label="Loading editor…" />}
+              height="350px"
+              theme="proofloop"
+              beforeMount={defineEditorTheme}
+              onMount={mountEditor}
+              language={session.challenge.language}
+              path={sid + "/" + file + "." + ext}
+              value={file === "adapter" ? adapter : code}
+              onChange={(value) => {
+                (file === "adapter" ? setAdapter : setCode)(value || "");
+              }}
+              options={{
+                readOnly: disabled || (debug && file === "solution"),
+                editContext: false,
+                contextmenu: false,
+                dragAndDrop: false,
+                dropIntoEditor: { enabled: false },
+                pasteAs: { enabled: false },
+                minimap: { enabled: false },
+                fontSize: 14,
+                padding: { top: 15 },
+                scrollBeyondLastLine: false,
+                automaticLayout: true,
+                tabSize: session.challenge.language === "python" ? 4 : 2,
+                ariaLabel: "Assessment code editor",
+              }}
+            />
+          </div>
+          {active && (
+            <p className="assessment-paste-note" role="status">
+              {pasteNotice === "code"
+                ? "Paste blocked. Type edits or apply an AI proposal."
+                : "Paste disabled"}
+            </p>
+          )}
           <div className="editor-actions">
             <span>
               <Terminal size={16} /> Test results
@@ -574,9 +770,9 @@ export function Workspace({
             className="results"
             aria-live="polite"
           >
-            {busy && busy !== "Generating proposal…" && (
+            {runningLabel && runningLabel !== "Generating proposal…" && (
               <div className="running">
-                <DoodleLoading label={busy} />
+                <DoodleLoading label={runningLabel} />
               </div>
             )}
             {latest ? (
@@ -686,7 +882,9 @@ export function Workspace({
                   <p className="composer-status composer-error" role="alert">
                     {promptError}{" "}
                     {promptError.includes("Provider settings") && (
-                      <button type="button" onClick={provider}>Open provider settings</button>
+                      <button type="button" onClick={provider}>
+                        Open provider settings
+                      </button>
                     )}
                   </p>
                 )}
@@ -709,12 +907,21 @@ export function Workspace({
                       : "Ask for a change or a test…"
                   }
                   value={draft}
+                  readOnly={disabled}
                   maxLength={5000}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    setPasteNotice(undefined);
+                    setDraft(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") send();
                   }}
                 />
+                {pasteNotice === "prompt" && (
+                  <p className="composer-status" role="status">
+                    Paste blocked. Type your prompt here.
+                  </p>
+                )}
                 <div>
                   <small>
                     {estimate
