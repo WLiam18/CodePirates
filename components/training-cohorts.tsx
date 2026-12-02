@@ -166,7 +166,7 @@ export function TrainingCohorts({
           <h1>Training cohorts</h1>
           <p>
             Enroll a group once, schedule practice rounds, and track progress
-            over time.
+            over time. Learners check in with their own candidate accounts.
           </p>
         </div>
       </div>
@@ -180,7 +180,7 @@ export function TrainingCohorts({
           </div>
           {!cohorts && !error && <DoodleLoading label="Loading cohorts…" />}
           {cohorts?.length === 0 && (
-            <p className="ops-muted">No training cohorts yet.</p>
+            <p className="ops-muted training-empty">No training cohorts yet.</p>
           )}
           <ul className="training-cohort-list">
             {cohorts?.map((cohort) => (
@@ -262,7 +262,7 @@ export function TrainingCohorts({
                 </h2>
               </div>
               {detail.rounds.length === 0 && (
-                <p className="ops-muted">
+                <p className="ops-muted training-empty">
                   Schedule a baseline round to get started.
                 </p>
               )}

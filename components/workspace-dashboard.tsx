@@ -221,7 +221,7 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
                     className="dash-back"
                     onClick={() => show("scorecards")}
                   >
-                    <ArrowLeft size={16} /> All scorecards
+                    <ArrowLeft size={16} /> Scorecards
                   </button>
                   <span>
                     {review?.id === driveId

@@ -113,6 +113,7 @@ export type TokenMetrics = {
   estimated_full_history_total: number;
   debug_prompts: number;
 };
+export type ReportSource = "individual" | "cohort" | "placement" | "practice" | "synthetic";
 export type Summary = {
   id: string;
   candidate: string;
@@ -126,6 +127,12 @@ export type Summary = {
   saved: number;
   turn_count: number;
   token_metrics?: TokenMetrics;
+  report?: {
+    source: ReportSource;
+    group_id?: string;
+    group_name?: string;
+    round_name?: string;
+  };
 };
 export type Session = Omit<Summary, "saved" | "token_metrics"> & {
   code: string;
@@ -237,7 +244,7 @@ export async function request<T>(
   const multipart = options?.data instanceof FormData;
   if (options?.data !== undefined && !multipart)
     headers.set("Content-Type", "application/json");
-  const response = await fetch("/api/v1" + path, {
+  const init: RequestInit = {
     method: options?.method,
     headers,
     signal: options?.signal,
@@ -248,7 +255,15 @@ export async function request<T>(
           ? (options.data as FormData)
           : JSON.stringify(options.data),
     cache: "no-store",
-  });
+  };
+  const url = "/api/v1" + path;
+  let response = await fetch(url, init);
+  if (response.status === 503 && response.headers.has("X-ProofLoop-Starting")) {
+    await response.body?.cancel().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    options?.signal?.throwIfAborted();
+    response = await fetch(url, init);
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = body.detail;
@@ -258,7 +273,7 @@ export async function request<T>(
         : Array.isArray(detail)
           ? detail.map((item) => item.msg).join(". ")
           : "The request could not be completed.",
-      response.status === 503 || response.status === 429
+      (response.status === 503 && !response.headers.has("X-ProofLoop-Starting")) || response.status === 429
         ? Number(response.headers.get("Retry-After") || 0)
         : 0,
       response.status,

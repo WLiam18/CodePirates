@@ -64,6 +64,8 @@ Use **Create client workspace** for a new organization. Enter its name and the e
 
 Workspace administrators open **Training cohorts**, then import an Excel roster containing `Name`, `Email`, and optional `Department` and `Employee ID` columns. Schedule a baseline round and subsequent rounds against the same roster. Each round uses one published challenge for the whole cohort, a check-in window, and a private link per learner. The link requires sign-in with the invited email. After first check-in, the learner sees the cohort's assignments in **My assessments**.
 
+Cohort learners keep their own candidate accounts. The organization’s staff can review attempts from their assigned rounds. In **Scorecards**, choose an assessment type and select a specific cohort or placement drive. Individual invitations have their own scorecards under **Assessments**. The displayed metrics and Excel export follow the selected assessment type and group.
+
 Administrators and evaluators can see submission status, completed scores, token use, and score changes across rounds. Use **Scorecards** for the full evidence and **Export progress** for an Excel report. Use similarly difficult challenges to interpret score changes. Placement drives continue to support separate recruiting batches.
 
 ### Individual assessments and placement drives

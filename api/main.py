@@ -60,6 +60,8 @@ def summary(record, evaluator=True):
     if evaluator:
         usage = grading.token_metrics(record)
         result.update(saved=usage["estimated_saved"], token_metrics=usage)
+        if "report" in record:
+            result["report"] = record["report"]
     return result
 
 def view(record, evaluator=False):
@@ -651,15 +653,23 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
             return view(record)
     raise HTTPException(409, "The assessment changed while submitting. Try again.")
 
+ReportSource = Literal["individual", "cohort", "placement", "practice", "synthetic"]
+
+
 @app.get("/v1/evaluation")
-def evaluation(request: Request, key: AdminKey = None, drive_id: str | None = None):
+def evaluation(request: Request, key: AdminKey = None, drive_id: str | None = None,
+               source: ReportSource | None = None, group_id: str | None = None):
     scope = workspace_scope(request, key)
-    return [summary(expire(row)) for row in sorted(store.evaluation_records(scope, drive_id), key=lambda row: row["started"], reverse=True)]
+    records = store.evaluation_records(scope, drive_id, source, group_id)
+    records.sort(key=lambda pair: pair[0]["started"], reverse=True)
+    return [summary({**expire(row), "report": report}) for row, report in records]
 
 @app.get("/v1/evaluation/export.xlsx")
-def download(request: Request, key: AdminKey = None, drive_id: str | None = None):
+def download(request: Request, key: AdminKey = None, drive_id: str | None = None,
+             source: ReportSource | None = None, group_id: str | None = None):
     scope = workspace_scope(request, key)
-    return Response(grading.export(expire(row) for row in store.evaluation_records(scope, drive_id)),
+    records = store.evaluation_records(scope, drive_id, source, group_id)
+    return Response(grading.export({**expire(row), "report": report} for row, report in records),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="proofloop-scorecards.xlsx"'})
 

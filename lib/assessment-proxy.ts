@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { assessmentHost, clearAssessmentHost } from "./assessment-host";
+import { assessmentFetch, AssessmentStarting } from "./assessment-host";
 import { accountDestination } from "./workspace-routes";
 
 export async function forwardAssessment(
@@ -49,39 +49,22 @@ export async function forwardAssessment(
   const client = request.headers.get("x-vercel-forwarded-for")?.split(",")[0];
   if (client && process.env.VERCEL === "1")
     headers.set("X-ProofLoop-Client", client);
-  let host: Awaited<ReturnType<typeof assessmentHost>> | undefined;
   try {
-    host = await assessmentHost(races);
-    const url = new URL(
-      (googleCallback ? ["v1", ...path] : path)
-        .map(encodeURIComponent)
-        .join("/"),
-      host.baseUrl.replace(/\/$/, "") + "/",
+    const endpoint = (googleCallback ? ["v1", ...path] : path)
+      .map(encodeURIComponent)
+      .join("/") + request.nextUrl.search;
+    const { response, host } = await assessmentFetch(
+      endpoint,
+      {
+        method: request.method,
+        headers,
+        cache: "no-store",
+        redirect: googleCallback ? "manual" : "error",
+        signal: request.signal,
+        body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+      },
+      { races, retryRead: request.method === "GET" && !googleCallback },
     );
-    url.search = request.nextUrl.search;
-    if (host.token) headers.set("X-ProofLoop-Proxy", host.token);
-    const response = await fetch(url, {
-      method: request.method,
-      headers,
-      cache: "no-store",
-      redirect: googleCallback ? "manual" : "error",
-      signal: request.signal,
-      body: request.method === "GET" ? undefined : await request.arrayBuffer(),
-    });
-    if (
-      host.token &&
-      !response.headers.has("x-proofloop-api") &&
-      (response.status === 410 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504)
-    ) {
-      clearAssessmentHost(host);
-      return Response.json(
-        { detail: "The assessment backend is starting. Try again shortly." },
-        { status: 503, headers: { "Retry-After": "8" } },
-      );
-    }
     const resultHeaders = new Headers({ "Cache-Control": "no-store" });
     if (host.region) resultHeaders.set("X-ProofLoop-Race-Region", host.region);
     for (const key of [
@@ -121,19 +104,21 @@ export async function forwardAssessment(
     if (request.signal.aborted) {
       return new Response(null, { status: 499 });
     }
-    clearAssessmentHost(host);
+    if (error instanceof AssessmentStarting) {
+      return Response.json(
+        { detail: "We’re still reconnecting to the assessment service. Try again in a moment." },
+        { status: 503, headers: { "Retry-After": "2", "X-ProofLoop-Starting": "1" } },
+      );
+    }
     console.error(
       "Assessment backend request failed",
       error instanceof Error ? error.name : "unknown",
     );
     return Response.json(
       {
-        detail:
-          process.env.PROOFLOOP_VERCEL_SANDBOX === "1"
-            ? "The assessment backend is starting. Try again shortly."
-            : "The assessment API is unavailable. Start the backend or check its connection.",
+        detail: "The connection to the assessment service was interrupted. Refresh to check your progress.",
       },
-      { status: 503, headers: { "Retry-After": "8" } },
+      { status: 503 },
     );
   }
 }

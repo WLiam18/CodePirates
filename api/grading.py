@@ -111,19 +111,24 @@ def export(records):
     scores = workbook.active
     scores.title = "Scorecards"
     scores.append(["Candidate", "Challenge", "Stage", "Prompt quality /40", "Improvement /10", "Build /30", "Debug /20", "Total /100", "Tokens used", "Budget", "Synthetic", "Laya",
-                   "Full-history total (est.)", "Input avoided (est.)", "Cached input (included)", "Debug prompts"])
+                   "Full-history total (est.)", "Input avoided (est.)", "Cached input (included)", "Debug prompts",
+                   "Assessment type", "Group", "Round"])
     usage = workbook.create_sheet("Token analytics")
     usage.append(["Candidate", "Request", "Model", "Input", "Output", "Cached input", "Full history estimate", "Compact estimate", "Estimated saved", "Source",
                   "Phase", "Estimator", "Reasoning (included in output)"])
     evidence = workbook.create_sheet("Rubric evidence")
     evidence.append(["Candidate", "Criterion", "Points", "Maximum", "Reason", "Prompt excerpt", "Source", "Review needed", "Confidence", "Original points", "Original evaluator",
                      "Phase", "Prompt ID", "Public case", "Run ID", "Revision ID", "Laya suggestion", "Review reason"])
+    reporting_label = {"individual": "Individual assessment", "cohort": "Training cohort",
+                       "placement": "Placement drive", "practice": "Practice", "synthetic": "Synthetic"}
     for record in records:
         result = score(record)
         metrics = token_metrics(record)
+        report = record.get("report", {})
         scores.append([record["candidate"], record["challenge"]["title"], record["stage"], *[result[k] for k in ("quality", "improvement", "build", "debug", "total")],
                        metrics["total"], record["challenge"]["budget"], record["synthetic"], result["laya"],
-                       metrics["estimated_full_history_total"], metrics["estimated_saved"], metrics["cache_hits"], metrics["debug_prompts"]])
+                       metrics["estimated_full_history_total"], metrics["estimated_saved"], metrics["cache_hits"], metrics["debug_prompts"],
+                       reporting_label.get(report.get("source")), report.get("group_name"), report.get("round_name")])
         for turn in record["turns"]:
             totals, context = turn["usage"], turn["context"]
             usage.append([record["candidate"], turn["id"], turn["model"], totals["input"], totals["output"], totals["cached"],

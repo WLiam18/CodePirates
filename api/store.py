@@ -264,8 +264,15 @@ def insert_session(connection, record):
     connection.execute(sql("INSERT INTO sessions (id, data) VALUES (?, ?)"),
                        (record["id"], json.dumps(record)))
 
-def evaluation_records(workspace_id, drive_id=None):
-    query = "SELECT sessions.data, sessions.revision FROM sessions LEFT JOIN session_workspaces scope ON scope.session_id = sessions.id WHERE "
+def evaluation_records(workspace_id, drive_id=None, source=None, group_id=None):
+    query = """
+        SELECT s.data, s.revision, d.id, d.name, a.drive_id, c.id, c.name
+        FROM sessions s LEFT JOIN session_workspaces scope ON scope.session_id = s.id
+        LEFT JOIN drives d ON d.id = scope.drive_id AND d.workspace_id = scope.workspace_id
+        LEFT JOIN individual_assessments a ON a.drive_id = d.id
+        LEFT JOIN training_rounds t ON t.drive_id = d.id
+        LEFT JOIN training_cohorts c ON c.id = t.cohort_id AND c.workspace_id = scope.workspace_id
+        WHERE """
     params = []
     if workspace_id is None:
         query += "scope.workspace_id IS NULL"
@@ -275,8 +282,25 @@ def evaluation_records(workspace_id, drive_id=None):
     if drive_id:
         query += " AND scope.drive_id = ?"
         params.append(drive_id)
+    if group_id:
+        query += " AND c.id = ?" if source == "cohort" else " AND d.id = ?"
+        params.append(group_id)
     with db() as connection:
-        return [{**json.loads(data), "_revision": revision} for data, revision in connection.execute(sql(query), params)]
+        rows = connection.execute(sql(query), params).fetchall()
+    records = []
+    for data, revision, campaign, title, individual, cohort, cohort_name in rows:
+        record = json.loads(data)
+        if record["synthetic"]:
+            report = {"source": "synthetic"}
+        elif cohort:
+            report = {"source": "cohort", "group_id": cohort, "group_name": cohort_name, "round_name": title}
+        elif campaign:
+            report = {"source": "individual" if individual else "placement", "group_id": campaign, "group_name": title}
+        else:
+            report = {"source": "practice"}
+        if source is None or report["source"] == source:
+            records.append(({**record, "_revision": revision}, report))
+    return records
 
 def session_workspace(session_id):
     with db() as connection:

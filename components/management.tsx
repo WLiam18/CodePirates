@@ -18,6 +18,7 @@ import {
 import {
   type Challenge,
   type Evidence,
+  type ReportSource,
   type ReviewedSession,
   type Summary,
   format,
@@ -429,6 +430,18 @@ export function Admin({
   );
 }
 
+const reportSources: Record<ReportSource, string> = {
+  individual: "Individual assessments",
+  cohort: "Training cohorts",
+  placement: "Placement drives",
+  practice: "Practice",
+  synthetic: "Synthetic samples",
+};
+
+function reportSource(record: Summary): ReportSource {
+  return record.report?.source ?? (record.synthetic ? "synthetic" : "practice");
+}
+
 export function Evaluate({
   workspace,
   initial,
@@ -444,18 +457,29 @@ export function Evaluate({
   const [note, setNote] = useState("");
   const [editSaved, setEditSaved] = useState(false);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState("All sessions");
+  const [source, setSource] = useState<ReportSource>(
+    () => initial.some((row) => reportSource(row) === "individual")
+      ? "individual"
+      : initial[0] ? reportSource(initial[0]) : "individual",
+  );
+  const [groupId, setGroupId] = useState("");
   const [adjustment, setAdjustment] = useState<Evidence>();
   const [level, setLevel] = useState(0);
   const [reason, setReason] = useState("");
-  const selected = records.filter(
-    (r) =>
-      filter === "All sessions" ||
-      (filter === "Synthetic" ? r.synthetic : !r.synthetic),
-  );
-  const complete = selected.filter(
-    (r) => r.stage === "complete" || r.stage === "expired",
-  );
+  const sourceRows = driveId ? records : records.filter((row) => reportSource(row) === source);
+  const scopedGroups = !driveId && (source === "cohort" || source === "placement");
+  const groups = new Map<string, string>();
+  if (scopedGroups) {
+    for (const { report } of sourceRows) {
+      if (report?.group_id && report.group_name)
+        groups.set(report.group_id, report.group_name);
+    }
+  }
+  const group = groups.has(groupId) ? groupId : groups.keys().next().value;
+  const selected = group
+    ? sourceRows.filter((row) => row.report?.group_id === group)
+    : sourceRows;
+  const complete = selected.filter((row) => row.stage === "complete");
   const average = complete.length
     ? complete.reduce((sum, r) => sum + r.score.total, 0) / complete.length
     : 0;
@@ -490,7 +514,12 @@ export function Evaluate({
   async function download() {
     setError("");
     try {
-      const response = await fetch("/api/v1/evaluation/export.xlsx" + query, {
+      const params = new URLSearchParams(query);
+      if (!driveId) {
+        params.set("source", source);
+        if (group) params.set("group_id", group);
+      }
+      const response = await fetch("/api/v1/evaluation/export.xlsx?" + params, {
         headers: workspace ? { "X-Workspace-Key": workspace } : undefined,
       });
       if (!response.ok) throw new Error("Excel export failed.");
@@ -553,10 +582,10 @@ export function Evaluate({
               className="btn secondary"
               onClick={() => setDetail(undefined)}
             >
-              All scorecards
+              Back to scorecards
             </button>
           )}
-          <button className="btn primary" onClick={download}>
+          <button className="btn primary" onClick={download} disabled={!selected.length}>
             <Download size={16} /> Export Excel
           </button>
         </div>
@@ -732,6 +761,32 @@ export function Evaluate({
         </>
       ) : (
         <>
+          {!driveId && (
+            <div className="score-report-filters">
+              <label>
+                Assessment type
+                <select value={source} onChange={(event) => {
+                  setSource(event.target.value as ReportSource);
+                  setGroupId("");
+                  setError("");
+                }}>
+                  {Object.entries(reportSources).map(([key, label]) => (
+                    <option key={key} value={key}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              {scopedGroups && groups.size > 0 && (
+                <label>
+                  {source === "cohort" ? "Training cohort" : "Placement drive"}
+                  <select value={group} onChange={(event) => setGroupId(event.target.value)}>
+                    {[...groups].map(([id, name]) => (
+                      <option key={id} value={id}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
           <div className="overview-stats">
             <div>
               <div>
@@ -748,7 +803,7 @@ export function Evaluate({
             <div>
               <div>
                 <strong>{format(usage)}</strong>
-                <small>Average AI tokens</small>
+                <small>Average AI tokens per attempt</small>
               </div>
             </div>
           </div>
@@ -758,15 +813,6 @@ export function Evaluate({
                 <h2>Candidate scorecards</h2>
                 <p>Select a session to inspect its evaluation.</p>
               </div>
-              <select
-                aria-label="Filter sessions"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option>All sessions</option>
-                <option>Live sessions</option>
-                <option>Synthetic</option>
-              </select>
             </div>
             {selected.length ? (
               <div className="table-wrap">
@@ -792,6 +838,7 @@ export function Evaluate({
                           </button>
                           {r.synthetic && <Pill>Synthetic</Pill>}
                           <small>{r.challenge.title}</small>
+                          {r.report?.round_name && <small>{r.report.round_name}</small>}
                         </td>
                         <td>
                           <Pill tone={r.stage === "complete" ? "green" : ""}>
@@ -812,7 +859,7 @@ export function Evaluate({
                 </table>
               </div>
             ) : (
-              <p className="empty">No sessions match this filter.</p>
+              <p className="empty">Scorecards appear when someone starts an assessment.</p>
             )}
           </section>
           {!!complete.length && (

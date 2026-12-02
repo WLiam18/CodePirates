@@ -1,4 +1,5 @@
 import { Sandbox } from "@vercel/sandbox";
+import { setTimeout as delay } from "node:timers/promises";
 
 const port = 8765;
 const assessmentName = "proofloop-assessment-api";
@@ -14,14 +15,32 @@ const bootCommand =
   'git -C "$root" fetch --quiet --depth 1 origin "$PROOFLOOP_RELEASE"; git -C "$root" checkout --quiet --detach FETCH_HEAD; fi; ' +
   'cd "$root"; exec bash "$PROOFLOOP_START_SCRIPT"';
 
-type Host = { baseUrl: string; token?: string; region?: string };
+type Host = { baseUrl: string; token?: string; region?: string; expiresAt?: number };
 type HostCache = {
   starting?: Promise<Host & { ready: boolean }>;
   cached?: Host;
+  checkedAt?: number;
 };
 const assessment: HostCache = {};
 const circuit: HostCache = {};
 let nextRaceProbe = 0;
+
+export class AssessmentStarting extends Error {}
+
+async function health(baseUrl: string, token: string) {
+  try {
+    const response = await fetch(baseUrl + "/health", {
+      headers: { "X-ProofLoop-Proxy": token },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(2800),
+    });
+    if (response.ok) return await response.json();
+    await response.body?.cancel();
+  } catch {
+    // An instance that is resuming can take a few seconds to accept traffic.
+  }
+}
 
 async function ensureSandbox(release: string, token: string, races: boolean) {
   const options = {
@@ -34,15 +53,7 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
   };
   let sandbox = await Sandbox.getOrCreate(options);
   let baseUrl = sandbox.domain(port);
-  const probe = await fetch(baseUrl + "/health", {
-    headers: { "X-ProofLoop-Proxy": token },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(3500),
-  }).catch(() => undefined);
-  const current = probe?.ok
-    ? await probe.json().catch(() => undefined)
-    : undefined;
+  let current = await health(baseUrl, token);
   if (current?.release && current.release !== release) {
     await sandbox.stop();
     sandbox = await Sandbox.getOrCreate(options);
@@ -97,20 +108,40 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
       },
       detached: true,
     });
+    if (!races) {
+      const deadline = Date.now() + 20_000;
+      do {
+        await delay(650);
+        current = await health(baseUrl, token);
+      } while (current?.release !== release && Date.now() < deadline);
+      if (current?.release !== release) throw new AssessmentStarting();
+    }
   }
   return {
     baseUrl,
     token,
     region: races ? sandbox.region : undefined,
+    expiresAt: sandbox.expiresAt?.getTime(),
     ready:
       current?.release === release &&
       (!races || current?.database === "postgres"),
   };
 }
 
-export function clearAssessmentHost(host?: Host) {
-  if (!host || host === assessment.cached) assessment.cached = undefined;
-  if (!host || host === circuit.cached) circuit.cached = undefined;
+function clearAssessmentHost(host: Host) {
+  if (host === assessment.cached) assessment.cached = undefined;
+  if (host === circuit.cached) circuit.cached = undefined;
+}
+
+function cachedHost(cache: HostCache) {
+  const now = Date.now();
+  if (
+    (cache.cached?.expiresAt != null && cache.cached.expiresAt <= now) ||
+    (cache === assessment && now - (cache.checkedAt ?? 0) >= 45_000)
+  ) {
+    cache.cached = undefined;
+  }
+  return cache.cached;
 }
 
 function openHost(
@@ -125,7 +156,7 @@ function openHost(
   return cache.starting;
 }
 
-export async function assessmentHost(races = false): Promise<Host> {
+async function assessmentHost(races = false): Promise<Host> {
   if (process.env.ASSESSMENT_API_URL) {
     return { baseUrl: process.env.ASSESSMENT_API_URL };
   }
@@ -142,7 +173,8 @@ export async function assessmentHost(races = false): Promise<Host> {
   }
   const circuitRelease = process.env.PROOFLOOP_RACE_SOURCE_SHA;
   if (races && circuitRelease && /^[a-f0-9]{40}$/.test(circuitRelease)) {
-    if (circuit.cached) return circuit.cached;
+    const regional = cachedHost(circuit);
+    if (regional) return regional;
     if (circuit.starting || Date.now() >= nextRaceProbe) {
       nextRaceProbe = Date.now() + 8000;
       try {
@@ -157,11 +189,55 @@ export async function assessmentHost(races = false): Promise<Host> {
     }
   }
 
-  if (assessment.cached) return assessment.cached;
-  return (assessment.cached = await openHost(
+  const cached = cachedHost(assessment);
+  if (cached) return cached;
+  const host = await openHost(
     assessment,
     release,
     token,
     false,
-  ));
+  );
+  assessment.checkedAt = Date.now();
+  return (assessment.cached = host);
+}
+
+export async function assessmentFetch(
+  path: string,
+  init: RequestInit,
+  { races = false, retryRead = false, requestTimeout = 0 } = {},
+) {
+  for (let attempt = 0; ; attempt++) {
+    init.signal?.throwIfAborted();
+    const host = await assessmentHost(races);
+    init.signal?.throwIfAborted();
+    const headers = new Headers(init.headers);
+    if (host.token) headers.set("X-ProofLoop-Proxy", host.token);
+    let response: Response;
+    try {
+      response = await fetch(new URL(path, host.baseUrl.replace(/\/$/, "") + "/"), {
+        ...init,
+        headers,
+        signal: requestTimeout ? AbortSignal.timeout(requestTimeout) : init.signal,
+      });
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+      clearAssessmentHost(host);
+      if (host.token && retryRead && attempt === 0) continue;
+      throw error;
+    }
+    if (
+      !host.token ||
+      response.headers.has("x-proofloop-api") ||
+      ![410, 502, 503, 504].includes(response.status)
+    ) {
+      return { response, host };
+    }
+    clearAssessmentHost(host);
+    await response.body?.cancel().catch(() => {});
+    // A stopped sandbox cannot have received the request. Other upstream
+    // errors may have happened after a write ran, so only repeat safe reads.
+    if (attempt === 0 && (retryRead || response.status === 410)) continue;
+    if (response.status === 410) throw new AssessmentStarting();
+    throw new Error("Assessment upstream interrupted");
+  }
 }

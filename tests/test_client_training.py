@@ -115,6 +115,7 @@ class ClientTrainingTests(unittest.TestCase):
         other = self.admin("client-two")
         learner, other_learner = self.client(), self.client()
         self.signup(learner, "employee@example.test")
+        learner_account = learner.get("/v1/account").json()
         self.signup(other_learner, "other@example.test")
         created = owner.post("/v1/training", data={"name": "Engineering bootcamp"},
                              files={"file": xlsx([("Sam", "employee@example.test", "Engineering", "E-1")])})
@@ -161,6 +162,10 @@ class ClientTrainingTests(unittest.TestCase):
             self.assertFalse(notifications.training_reminder_due(code.replace("-", "")))
             progress.append(attempt)
         self.assertEqual(len(learner.get("/v1/candidate").json()["training"]), 2)
+        claimed = learner.get("/v1/account").json()
+        self.assertEqual((claimed["role"], claimed["workspace_id"]),
+                         ("candidate", learner_account["workspace_id"]))
+        self.assertNotEqual(claimed["workspace_id"], owner.get("/v1/account").json()["workspace_id"])
         report = owner.get(f"/v1/training/{cohort}").json()
         self.assertEqual(report["learners"][0]["employee_id"], "E-1")
         self.assertEqual({row["session_id"]: row["score"] for row in report["learners"][0]["results"]},
@@ -170,6 +175,40 @@ class ClientTrainingTests(unittest.TestCase):
         workbook = load_workbook(io.BytesIO(exported.content), read_only=True)
         self.addCleanup(workbook.close)
         self.assertEqual(workbook.active.max_row, 3)
+
+        direct = owner.post("/v1/assessments", json={"name": "Sam", "email": "employee@example.test",
+                                                   "challenge_id": "retry-scheduler"})
+        self.assertEqual(direct.status_code, 201, direct.text)
+        now = int(time.time())
+        placement = owner.post("/v1/drives", data={"name": "Hiring batch", "opens": iso(now + 120),
+                               "closes": iso(now + 9500), "challenge_ids": ["retry-scheduler"]},
+                               files={"file": xlsx([("Sam", "employee@example.test", "Engineering", "E-1")])})
+        self.assertEqual(placement.status_code, 201, placement.text)
+        placement_id = placement.json()["id"]
+        with store.db() as connection:
+            connection.execute(store.sql("UPDATE drives SET opens = ? WHERE id = ?"), (now - 5, placement_id))
+        expected = {"cohort": set(progress)}
+        for kind, campaign in (("individual", direct.json()["id"]), ("placement", placement_id)):
+            code = owner.get("/v1/drives/" + campaign).json()["roster"][0]["code"]
+            started = self.client().post("/v1/check-in/begin", json={"code": code})
+            self.assertEqual(started.status_code, 200, started.text)
+            expected[kind] = {started.json()["session"]["id"]}
+        path = "/v1/evaluation"
+        for kind, ids in expected.items():
+            rows = owner.get(path, params={"source": kind}).json()
+            self.assertEqual({row["id"] for row in rows}, ids)
+            self.assertEqual({row["report"]["source"] for row in rows}, {kind})
+        scope = {"source": "cohort", "group_id": cohort}
+        self.assertEqual({row["id"] for row in owner.get(path, params=scope).json()}, set(progress))
+        self.assertEqual(other.get(path, params=scope).json(), [])
+        self.assertEqual(owner.get(path, params={**scope, "group_id": placement_id}).json(), [])
+        sheets = load_workbook(io.BytesIO(owner.get(path + "/export.xlsx", params=scope).content), read_only=True)
+        self.addCleanup(sheets.close)
+        exports = list(sheets["Scorecards"].values)
+        self.assertEqual(len(exports), 3)
+        self.assertEqual({row[-3] for row in exports[1:]}, {"Training cohort"})
+        self.assertEqual({row[-2] for row in exports[1:]}, {"Engineering bootcamp"})
+        self.assertEqual({row[-1] for row in exports[1:]}, {"Baseline", "Follow-up"})
 
     def test_team_admin_can_renew_cancel_and_revoke_only_own_evaluators(self):
         owner, outsider = self.admin("team-one"), self.admin("team-two")

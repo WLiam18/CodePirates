@@ -2,18 +2,16 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Account } from "../components/types";
-import { assessmentHost, clearAssessmentHost } from "./assessment-host";
+import { assessmentFetch } from "./assessment-host";
 import { signInPath } from "./workspace-routes";
 
 async function readAccount(token: string): Promise<Account | null | undefined> {
-  let host: Awaited<ReturnType<typeof assessmentHost>> | undefined;
   try {
-    host = await assessmentHost();
     const headers = new Headers({ Cookie: "proofloop_account=" + token });
-    if (host.token) headers.set("X-ProofLoop-Proxy", host.token);
-    const response = await fetch(
-      host.baseUrl.replace(/\/$/, "") + "/v1/account",
-      { headers, cache: "no-store", signal: AbortSignal.timeout(6000) },
+    const { response, host } = await assessmentFetch(
+      "v1/account",
+      { headers, cache: "no-store" },
+      { retryRead: true, requestTimeout: 6000 },
     );
     if (
       response.status === 401 &&
@@ -25,7 +23,6 @@ async function readAccount(token: string): Promise<Account | null | undefined> {
   } catch {
     // A temporary backend failure keeps the authenticated content gated.
   }
-  clearAssessmentHost(host);
 }
 
 export async function serverAccount() {
