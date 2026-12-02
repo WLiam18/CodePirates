@@ -34,6 +34,19 @@ def main():
         # Scope this compatibility adapter to Laya 0.5.1's loader in this worker.
         with patch.object(DecisionModel, "load_state_dict", load_checkpoint):
             agent = laya.Agent(model_reference(), device="cpu", vegaml=False)
+
+        class FloatWeight(torch.nn.Module):
+            def forward(self, weight):
+                return weight.float()
+
+        # The hosted CPU computes float32 faster than float16. Convert weights
+        # on access so scoring uses float32 without retaining a full second model.
+        for layer in list(agent.model.modules()):
+            for name, weight in list(layer.named_parameters(recurse=False)):
+                if weight.is_floating_point() and weight.dtype != torch.float32:
+                    torch.nn.utils.parametrize.register_parametrization(
+                        layer, name, FloatWeight(), unsafe=True,
+                    )
         answers = agent.predict(state, questions)["answers"]
     json.dump(answers, sys.stdout)
 

@@ -214,7 +214,7 @@ def laya_predict(state, questions):
             capture_output=True,
             text=True,
             check=True,
-            timeout=35,
+            timeout=55,
         )
         return json.loads(result.stdout)
     finally:
