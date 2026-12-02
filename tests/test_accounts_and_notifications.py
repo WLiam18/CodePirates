@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import secrets
 import tempfile
 import time
 import unittest
@@ -143,6 +144,42 @@ class IdentityAndMailTests(unittest.TestCase):
         verify.assert_not_called()
         self.assertIn("cancelled", response.headers["location"])
         self.assertEqual(client.get("/v1/account").status_code, 401)
+
+    def test_deployment_invitation_requires_the_existing_google_account_and_workspace(self):
+        owner, other = self.client(), self.client()
+        self.signup(owner, self.owner_email)
+        self.callback(owner, "link", "owner-subject", self.owner_email)
+        self.callback(other, "sign-up", "other-subject", "other@example.test")
+        profile = owner.get("/v1/account").json()
+        token = secrets.token_urlsafe(32)
+        binding = f"{accounts.digest(token)}:{profile['id']}"
+        expires = int(time.time()) + 600
+        redeemer = self.client()
+
+        env = "PROOFLOOP_INITIAL_ADMIN_INVITATION"
+        with patch.dict(os.environ, {env: f"{binding}:other-workspace:{expires}"}):
+            rejected = self.callback(redeemer, "sign-in", "owner-subject", self.owner_email, token)
+            self.assertIn("bad_invite", rejected.headers["location"])
+        with patch.dict(os.environ, {env: f"{binding}:{profile['workspace_id']}:{expires - 601}"}):
+            rejected = self.callback(redeemer, "sign-in", "owner-subject", self.owner_email, token)
+            self.assertIn("bad_invite", rejected.headers["location"])
+        with patch.dict(os.environ, {env: f"{binding}:{profile['workspace_id']}:{expires}"}):
+            plain = self.client()
+            self.callback(plain, "sign-in", "owner-subject", self.owner_email)
+            self.assertEqual(plain.get("/v1/account").json()["role"], "candidate")
+            wrong = self.callback(redeemer, "sign-in", "other-subject", "other@example.test", token)
+            self.assertIn("bad_invite", wrong.headers["location"])
+            password = redeemer.post("/v1/account/login", json={"email": self.owner_email,
+                                     "password": self.password, "invitation": token})
+            self.assertEqual(password.status_code, 400)
+            result = self.callback(redeemer, "sign-in", "owner-subject", self.owner_email, token)
+            self.assertEqual(result.headers["location"], "/workspace")
+            account = redeemer.get("/v1/account").json()
+            self.assertEqual((account["id"], account["workspace_id"], account["role"]),
+                             (profile["id"], profile["workspace_id"], "admin"))
+            self.assertEqual(plain.get("/v1/account").status_code, 401)
+            replay = self.callback(self.client(), "sign-in", "owner-subject", self.owner_email, token)
+            self.assertIn("bad_invite", replay.headers["location"])
 
     def test_password_reset_rotates_sessions_and_tokens(self):
         owner, recovery = self.client(), self.client()

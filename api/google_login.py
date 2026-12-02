@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from . import accounts, notifications, store
+from . import accounts, notifications, staff, store
 
 router = APIRouter(prefix="/v1")
 FLOW_COOKIE = "proofloop_google_flow"
@@ -160,7 +160,9 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
             elif linked:
                 user_id = linked[0]
                 if flow["invitation_hash"]:
-                    accounts.accept_staff_invitation(connection, user_id, email, flow["invitation_hash"])
+                    signature = flow["invitation_hash"]
+                    staff.prepare_initial_admin_invitation(connection, signature, user_id, email)
+                    accounts.accept_staff_invitation(connection, user_id, email, signature)
             else:
                 exists = connection.execute(store.sql("SELECT 1 FROM users WHERE email = ?"), (email,)).fetchone()
                 if exists:

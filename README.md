@@ -50,6 +50,8 @@ python -m api.provision_admin administrator@example.com --workspace "Engineering
 
 Share the generated link privately with that recipient. It expires after 24 hours. Use `--workspace-id <id>` to provision an administrator for an existing workspace and retain its assessments and drives. Legacy self-assigned staff roles are treated as candidate access until a staff invitation is accepted.
 
+For an existing Google-linked account, the deployment operator can also configure one initial invitation through the hosting dashboard. Generate a random URL-safe token of 32 bytes and set the server-side `PROOFLOOP_INITIAL_ADMIN_INVITATION` value to `<SHA-256 hex of token>:<account ID>:<workspace ID>:<Unix expiry>`. The expiry must be within 24 hours. Deploy and share `/sign-in#invite=<token>` privately. Only the specified account can accept the link using its linked Google identity while it belongs to that workspace. Remove the setting after acceptance or expiry.
+
 Approved administrators use **Team access** to invite evaluators for their workspace. An existing candidate signs in from the invitation to add evaluator access to the same account. The candidate's existing attempts stay with their original workspace.
 
 ### Individual assessments and placement drives

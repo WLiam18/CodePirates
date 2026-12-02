@@ -1,5 +1,6 @@
 """Email-bound invitations and explicit workspace staff grants."""
 import hashlib
+import os
 import secrets
 import time
 from typing import NamedTuple
@@ -45,6 +46,31 @@ def mint(connection, workspace_id, email, role, issuer_id, seconds):
         VALUES (?, ?, ?, ?, ?, ?)
     """), (signature, workspace_id, email, role, issuer_id, expires))
     return token, signature, expires
+
+
+def prepare_initial_admin_invitation(connection, signature, user_id, email):
+    """Register a deployment-approved invitation within its Google acceptance transaction."""
+    config = os.getenv("PROOFLOOP_INITIAL_ADMIN_INVITATION", "").split(":")
+    if len(config) != 4 or not secrets.compare_digest(config[0].encode(), signature.encode()):
+        return
+    _, recipient, workspace_id, expiry = config
+    expires = int(expiry) if len(expiry) == 10 and expiry.isascii() and expiry.isdecimal() else 0
+    if user_id != recipient or not 0 < expires - int(time.time()) <= 86400:
+        raise invitation_error()
+
+    # Lock the recipient while verifying their current workspace, before accepting the grant.
+    locked = connection.execute(sql("""
+        UPDATE users SET name = name WHERE id = ? AND email = ? AND workspace_id = ?
+          AND NOT EXISTS (SELECT 1 FROM demo_workspaces WHERE id = ?)
+        RETURNING id
+    """), (user_id, email, workspace_id, workspace_id)).fetchone()
+    if not locked:
+        raise invitation_error()
+    connection.execute(sql("""
+        INSERT INTO staff_invitations (token, workspace_id, email, role, expires)
+        VALUES (?, ?, ?, 'admin', ?)
+        ON CONFLICT (token) DO NOTHING
+    """), (signature, workspace_id, email, expires))
 
 
 def claim(connection, signature, email):
