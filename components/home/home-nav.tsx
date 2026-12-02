@@ -1,21 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Logo } from "../identity";
-import { practiceLinks } from "./home-links";
 
 const sections = [
   { id: "workflow", label: "How it works" },
   { id: "scorecard", label: "Scoring" },
+  { id: "candidate-practice", label: "Practice" },
 ];
 
 export function HomeNav() {
-  const [open, setOpen] = useState(false);
   const [active, setActive] = useState("");
-  const dropdown = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const visible = new Set<string>();
@@ -37,19 +34,6 @@ export function HomeNav() {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    function dismiss(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !dropdown.current?.contains(event.target)
-      )
-        setOpen(false);
-    }
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [open]);
-
   return (
     <header className="home-nav-shell">
       <nav className="home-nav home-width" aria-label="Main navigation">
@@ -64,43 +48,6 @@ export function HomeNav() {
               {label}
             </a>
           ))}
-          <div
-            className="home-nav-dropdown"
-            ref={dropdown}
-            onBlur={(event) => {
-              if (
-                event.relatedTarget &&
-                !event.currentTarget.contains(event.relatedTarget)
-              )
-                setOpen(false);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && open) {
-                event.preventDefault();
-                setOpen(false);
-                trigger.current?.focus();
-              }
-            }}
-          >
-            <button
-              ref={trigger}
-              type="button"
-              aria-expanded={open}
-              aria-controls="home-practice-menu"
-              onClick={() => setOpen(!open)}
-            >
-              Practice <ChevronDown size={15} aria-hidden="true" />
-            </button>
-            <ul id="home-practice-menu" hidden={!open}>
-              {practiceLinks.map(({ href, label }) => (
-                <li key={href}>
-                  <Link href={href} onClick={() => setOpen(false)}>
-                    {label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
         </div>
         <Link className="home-nav-checkin" href="/join">
           Candidate check-in

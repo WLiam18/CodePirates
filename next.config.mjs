@@ -22,6 +22,7 @@ const nextConfig = {
     const staticAssets = [
       "/home/:asset",
       "/doodles/:asset",
+      "/mail/:asset",
       "/avatars/:asset",
       "/labs/:asset(.*\\.webp)",
       "/game/solstice/:asset",

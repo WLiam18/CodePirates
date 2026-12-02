@@ -332,15 +332,9 @@ def begin_drive(payload: drives.CheckIn, request: Request):
     record = expire(drives.redeem(payload, request, initial))
     return {"access": record["access"], "session": view(record)}
 
-def candidate_account(request):
-    user = accounts.require(request)
-    if user["role"] != "candidate":
-        raise HTTPException(403, "Sign in as a candidate to use this page.")
-    return user
-
 @app.get("/v1/candidate")
 def candidate_workspace(request: Request):
-    user = candidate_account(request)
+    user = accounts.require_candidate(request)
     challenges = store.workspace_challenges(user["workspace_id"])
     attempts = sorted(store.candidate_records(user["id"]), key=lambda row: row["started"], reverse=True)
     return {"challenges": [packed_challenge(row) for row in challenges.values() if row["published"]],
@@ -349,7 +343,7 @@ def candidate_workspace(request: Request):
 
 @app.post("/v1/candidate/challenges/{slug}")
 def start_candidate_attempt(slug: str, request: Request):
-    user = candidate_account(request)
+    user = accounts.require_candidate(request)
     challenge = store.workspace_challenges(user["workspace_id"]).get(slug)
     if not challenge or not challenge["published"]:
         raise HTTPException(404, "This challenge is not available.")

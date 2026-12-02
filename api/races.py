@@ -7,7 +7,7 @@ import uuid
 from typing import Annotated, Literal
 
 from anyio import from_thread
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -15,7 +15,7 @@ from . import accounts, store
 from .circuit_bank import BANK, SKILLS, BRIEFS
 from .circuit_questions import QUESTIONS, TUTORIAL
 
-router = APIRouter(prefix="/v1/races")
+router = APIRouter(prefix="/v1/races", dependencies=[Depends(accounts.require_candidate)])
 RaceToken = Annotated[str | None, Header(alias="X-Race-Token")]
 Car = Literal["formula", "wedge", "rally"]
 Difficulty = Literal["easy", "medium", "hard"]
@@ -377,6 +377,7 @@ async def events(code: str, request: Request, token: RaceToken = None):
                     changed_revision, changed_room = await asyncio.wait_for(changes.get(), max(0.001, wait))
                 except TimeoutError:
                     if time.monotonic() >= reconcile:
+                        await asyncio.to_thread(accounts.require_candidate, request)
                         room, revision = await asyncio.to_thread(load_room, code)
                         reconcile = time.monotonic() + HEARTBEAT
                         yield ": keep-alive\n\n"

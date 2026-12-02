@@ -38,7 +38,8 @@ def return_path(value):
         return value
     if isinstance(value, str) and re.fullmatch(
         r"/workspace(?:\?view=(?:assessments|candidate|challenges|training|scorecards|drives|team|profile)(?:&drive=[a-f0-9]{32})?)?"
-        r"|/practice\?account=1&id=[a-f0-9]{32}", value
+        r"|/practice\?account=1&id=[a-f0-9]{32}"
+        r"|/labs(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?|/games(?:\?room=[2-9A-HJ-NP-Z]{6})?", value
     ):
         return value
     return "/workspace"

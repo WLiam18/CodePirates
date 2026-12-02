@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   ArrowRight,
   CalendarDays,
@@ -479,9 +478,6 @@ export function TrainingCohorts({
             </table>
           </div>
           {!learner.results.length && <p>No rounds have been scheduled.</p>}
-          <Link href="/labs" className="table-link">
-            Browse PromptProof Labs <ArrowRight size={14} />
-          </Link>
         </Modal>
       )}
     </>

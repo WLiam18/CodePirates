@@ -580,8 +580,8 @@ export function PromptCircuit() {
       <header className="pc-nav pc-width">
         <Logo />
         <span>Game modes</span>
-        <Link href="/assessments">
-          Assessment library <ArrowUpRight size={15} />
+        <Link href="/workspace?view=candidate">
+          My assessments <ArrowUpRight size={15} />
         </Link>
       </header>
       <main className="pc-width">

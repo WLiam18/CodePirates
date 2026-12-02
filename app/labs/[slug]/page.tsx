@@ -4,14 +4,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, Lightbulb } from "lucide-react";
 import { guides, type Section } from "../guides";
+import { requireCandidatePage } from "../../../lib/server-account";
+import { WorkspacePending } from "../../../components/workspace-pending";
 
 type GuidePageProps = { params: Promise<{ slug: string }> };
-
-export const dynamicParams = false;
-
-export function generateStaticParams() {
-  return guides.map(({ slug }) => ({ slug }));
-}
 
 export async function generateMetadata({
   params,
@@ -61,6 +57,8 @@ export default async function GuidePage({ params }: GuidePageProps) {
   const index = guides.findIndex((item) => item.slug === slug);
   const guide = guides[index];
   if (!guide) notFound();
+  if (!(await requireCandidatePage("/labs/" + guide.slug)))
+    return <WorkspacePending />;
   const next = guides[index + 1];
 
   return (

@@ -195,31 +195,85 @@ def message(kind, data):
     return subject, tag, title, intro, details, link, action, attachment
 
 
+EMAIL_VISUALS = {
+    "welcome": ("workbench", "#ede8ff"),
+    "admin_invite": ("workbench", "#ede8ff"),
+    "team_invite": ("workbench", "#ede8ff"),
+    "password_reset": ("security", "#f0ecfa"),
+    "assessment_invite": ("notebook", "#f0ecfa"),
+    "training_reminder": ("notebook", "#f4edd9"),
+    "candidate_complete": ("finish", "#eef3df"),
+    "evaluator_summary": ("checklist", "#eef3df"),
+}
+
+
 def render(kind, data, inline_qr=True):
     subject, tag, title, intro, details, link, action, attachment = message(kind, data)
     escape = html.escape
     subject = " ".join(subject.split())
+    art, tint = EMAIL_VISUALS[kind]
+    origin = escape(app_origin(), quote=True)
     rows = "".join(
-        f'<tr><td style="padding:8px 0;color:#575766">{escape(label)}</td>'
-        f'<td align="right" style="padding:8px 0;font-weight:600">{escape(value)}</td></tr>'
+        f'<tr><td style="padding:11px 16px;border-bottom:1px solid #ece8f3;color:#575366">{escape(label)}</td>'
+        f'<td align="right" style="padding:11px 16px;border-bottom:1px solid #ece8f3;font-weight:700">{escape(value)}</td></tr>'
         for label, value in details
     )
-    facts = f'<table role="presentation" width="100%" style="margin:18px 0;border-top:1px solid #dedee7">{rows}</table>' if rows else ""
-    button = (f'<a href="{escape(link, quote=True)}" style="display:inline-block;background:#403acb;color:#fff;'
-              f'text-decoration:none;font-weight:bold;padding:12px 18px;border-radius:8px">{escape(action)}</a>') if link else ""
-    qr = ('<p style="margin:22px 0 0"><img src="cid:proofloop-check-in" width="156" height="156" '
-          'alt="Check-in QR code"></p>') if attachment and inline_qr else ""
-    if attachment and not inline_qr:
-        qr = '<p style="margin:18px 0 0;color:#575766">The check-in QR code is attached.</p>'
-    body = f"""<!doctype html><html lang="en"><body style="margin:0;background:#faf9f6;color:#171728;font-family:Arial,sans-serif">
-<table role="presentation" width="100%" style="background:#faf9f6"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" style="max-width:570px;background:#fff;border:1px solid #dedee7;border-radius:16px">
-<tr><td style="padding:18px 24px;background:#1b1b32;color:#fff;font-size:22px;font-weight:bold;border-radius:15px 15px 0 0">ProofLoop<span style="color:#e4fb9d">.</span></td></tr>
-<tr><td style="padding:24px;line-height:1.55"><p style="margin:0;color:#403acb;font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px">{escape(tag)}</p>
-<h1 style="margin:8px 0 10px;font-size:27px;line-height:1.2">{escape(title)}</h1>
-<p style="margin:0 0 18px;color:#575766">{escape(intro)}</p>{facts}{button}{qr}</td></tr>
-<tr><td style="padding:15px 24px;border-top:1px solid #dedee7;color:#575766;font-size:12px">ProofLoop · AI-assisted coding assessments</td></tr></table>
-</td></tr></table></body></html>"""
+    facts = (f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" '
+             f'style="margin:22px 0;background:#f8f6fb;border-radius:12px">{rows}</table>') if rows else ""
+    button = (f'<a href="{escape(link, quote=True)}" style="display:inline-block;background:#4033b8;color:#ffffff;'
+              f'text-decoration:none;font-weight:700;padding:14px 23px;border-radius:9px">{escape(action)}</a>') if link else ""
+    qr = ""
+    if attachment:
+        qr = ('<p style="margin:24px 0 0"><img src="cid:proofloop-check-in" width="156" height="156" '
+              'alt="Check-in QR code"></p>') if inline_qr else (
+              '<p style="margin:18px 0 0;color:#575366;font-size:14px">The check-in QR code is attached.</p>')
+    body = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@media screen and (max-width: 520px) {{
+  .pl-outer {{ padding: 12px 8px !important; }}
+  .pl-copy {{ padding: 22px 18px 12px !important; }}
+  .pl-art {{ padding: 5px 18px 16px 0 !important; }}
+  .pl-art img {{ width: 126px !important; }}
+  .pl-main {{ padding: 24px 18px 28px !important; }}
+  .pl-title {{ font-size: 29px !important; }}
+}}
+</style>
+</head>
+<body style="margin:0;background:#f6f3ee;color:#211c30;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f6f3ee">
+<tr><td align="center" class="pl-outer" style="padding:32px 14px">
+<!--[if mso]><table role="presentation" width="680" align="center"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border:1px solid #e4dfee;border-radius:18px;overflow:hidden">
+<tr><td style="padding:20px 28px;background:#241c38;font-size:23px;line-height:1">
+<a href="{origin}" style="font-weight:800;color:#ffffff;text-decoration:none">ProofLoop<span style="color:#dffa9e">.</span></a>
+</td></tr>
+<tr><td style="background:{tint}">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+<tr>
+<td class="pl-copy" valign="middle" style="padding:33px 12px 33px 36px">
+<p style="margin:0 0 10px;color:#48358f;font-size:12px;letter-spacing:.07em;font-weight:700;text-transform:uppercase">{escape(tag)}</p>
+<h1 class="pl-title" style="margin:0;color:#211c30;font-size:36px;letter-spacing:-.04em;line-height:1.10;overflow-wrap:anywhere">{escape(title)}</h1>
+</td>
+<td class="pl-art" width="32%" align="center" valign="middle" style="padding:16px 22px 16px 0">
+<img src="{origin}/mail/{art}.png" width="190" alt="" style="display:block;width:100%;max-width:190px;height:auto;border:0">
+</td>
+</tr>
+</table>
+</td></tr>
+<tr><td class="pl-main" style="padding:32px 36px 36px;font-size:16px;line-height:1.6">
+<p style="margin:0 0 22px;color:#575366">{escape(intro)}</p>{facts}{button}{qr}
+</td></tr>
+<tr><td style="padding:18px 28px;border-top:1px solid #eae5f0;background:#faf8fc;color:#615971;font-size:13px;line-height:1.45">
+ProofLoop · AI-assisted coding assessments
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body></html>"""
     text = "\n".join([title, "", intro, "", *(f"{label}: {value}" for label, value in details),
                       *((action + ": " + link,) if link else ())])
     return {"subject": subject, "html": body, "text": text, **({"attachments": [attachment]} if attachment else {})}

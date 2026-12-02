@@ -94,8 +94,7 @@ export default function AssessmentLibrary() {
       <header className="studio-header studio-width">
         <Logo />
         <nav aria-label="Library navigation">
-          <Link href="/games">Game modes</Link>
-          <Link href="/labs">PromptProof Labs</Link>
+          <Link href="/workspace?view=candidate">Candidate workspace</Link>
           <Link href="/join">Candidate check-in</Link>
         </nav>
         <div className="studio-header-actions">
@@ -242,8 +241,8 @@ export default function AssessmentLibrary() {
             <strong>Prompt Circuit</strong>
             <p>Race friends in a live multiplayer prompt challenge.</p>
           </div>
-          <Link href="/games">
-            Explore game modes <ArrowUpRight size={16} />
+          <Link href="/workspace?view=candidate">
+            Open candidate workspace <ArrowUpRight size={16} />
           </Link>
         </aside>
       </main>

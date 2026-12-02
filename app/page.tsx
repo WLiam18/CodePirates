@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -12,7 +13,6 @@ import { Logo } from "../components/identity";
 import { AssessmentWalkthrough } from "../components/home/assessment-walkthrough";
 import { HeroScene } from "../components/home/hero-scene";
 import { HomeNav } from "../components/home/home-nav";
-import { practiceLinks } from "../components/home/home-links";
 import { ProofSprite } from "../components/home/proof-sprite";
 import { SampleScorecard } from "../components/home/sample-scorecard";
 import { HomeScrollMotion } from "../components/home/scroll-motion";
@@ -85,13 +85,13 @@ const driveSteps = [
 
 const practice = [
   {
-    ...practiceLinks[1],
+    label: "PromptProof Labs",
     icon: BookOpen,
     description:
       "Read illustrated guides to better prompts, debugging, and token budgets.",
   },
   {
-    ...practiceLinks[0],
+    label: "Prompt Circuit",
     icon: Flag,
     description:
       "Take a solo practice lap or race a friend to find the better prompt.",
@@ -110,7 +110,7 @@ const footerLinks = [
   {
     heading: "Practice",
     links: [
-      ...practiceLinks,
+      { label: "Candidate practice", href: "#candidate-practice" },
       { label: "Sample assessment", href: "/assessments" },
     ],
   },
@@ -223,10 +223,12 @@ export default function LandingPage() {
             </p>
           </div>
           <SampleScorecard />
-          <p className="home-footnote">
-            Code drafting uses Groq. Local prompt grading uses Laya when
-            available.
-          </p>
+          <Link
+            className="home-text-link home-practice-access"
+            href="/workspace?view=candidate"
+          >
+            Open candidate workspace <ArrowRight size={17} aria-hidden="true" />
+          </Link>
         </section>
 
         <section
@@ -261,6 +263,7 @@ export default function LandingPage() {
 
         <section
           className="home-width home-section"
+          id="candidate-practice"
           aria-labelledby="practice-heading"
         >
           <div className="home-practice" data-home-reveal>
@@ -269,25 +272,22 @@ export default function LandingPage() {
               <h2 id="practice-heading">Get better at the work</h2>
               <p>Learn a technique, then put it to use in a prompt race.</p>
             </div>
-            {practice.map(({ label, href, icon: Icon, description }) => (
-              <Link className="home-practice-link" key={href} href={href}>
+            {practice.map(({ label, icon: Icon, description }) => (
+              <article className="home-practice-feature" key={label}>
                 <span>
                   <Icon size={19} aria-hidden="true" />
                   <strong>{label}</strong>
-                  <ArrowUpRight size={16} aria-hidden="true" />
                 </span>
                 <p>{description}</p>
-              </Link>
+              </article>
             ))}
           </div>
-          <p className="home-footnote">
-            You can run sample tests right away. For live AI assistance, add an
-            AI key in Provider settings if your host hasn’t configured one.{" "}
-            <Link href="/labs/session-compaction">
-              About AI context and tokens{" "}
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </Link>
-          </p>
+          <Link
+            className="home-text-link home-practice-access"
+            href="/workspace?view=candidate"
+          >
+            Open candidate workspace <ArrowRight size={17} aria-hidden="true" />
+          </Link>
         </section>
 
         <section
@@ -317,13 +317,6 @@ export default function LandingPage() {
           aria-labelledby="final-heading"
         >
           <div className="home-final" data-home-reveal>
-            <span
-              className="home-final-sprite home-final-start"
-              aria-hidden="true"
-            >
-              <ProofSprite id="coin" />
-              <ProofSprite id="tile" />
-            </span>
             <div>
               <h2 id="final-heading">Run your first assessment</h2>
               <p>
@@ -335,13 +328,14 @@ export default function LandingPage() {
                 <ArrowUpRight size={17} aria-hidden="true" />
               </Link>
             </div>
-            <span
-              className="home-final-sprite home-final-end"
-              aria-hidden="true"
-            >
-              <ProofSprite id="tile" />
-              <ProofSprite id="bubble" />
-            </span>
+            <Image
+              className="home-final-person"
+              src="/doodles/workbench.webp"
+              width={470}
+              height={300}
+              alt=""
+              unoptimized
+            />
           </div>
         </section>
       </main>

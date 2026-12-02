@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api import races, store
+from api import accounts, races, store
 from api.circuit_bank import BANK
 from api.main import app
 
@@ -17,13 +17,33 @@ def questions_for(level):
 
 
 class RaceTests(unittest.TestCase):
+    def login_as(self, client, role):
+        response = client.post("/v1/account/login", json={
+            "email": accounts.DEMO_BY_ROLE[role]["email"],
+            "password": accounts.DEMO["password"],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["role"], role)
+
     def test_solo_questions_teach_three_distinct_skills(self):
-        tutorial = TestClient(app).get("/v1/races/tutorial").json()
-        self.assertEqual(len(tutorial), 3)
-        self.assertEqual(len({gate["skill"] for gate in tutorial}), len(tutorial))
-        for gate in tutorial:
-            self.assertEqual(sorted(option["points"] for option in gate["choices"]), [0, 10, 20])
-            self.assertTrue(all(option["feedback"] for option in gate["choices"]))
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.multiple(store, SQLITE_PATH=Path(folder) / "race.sqlite", DATABASE_URL=""),
+            TestClient(app) as client,
+        ):
+            for route in ("/time", "/tutorial"):
+                self.assertEqual(client.get("/v1/races" + route).status_code, 401)
+            for role in ("admin", "evaluator"):
+                self.login_as(client, role)
+                self.assertEqual(client.get("/v1/races/tutorial").status_code, 403)
+                self.assertEqual(client.post("/v1/races", json={"name": "Invalid access", "car": "rally"}).status_code, 403)
+            self.login_as(client, "candidate")
+            tutorial = client.get("/v1/races/tutorial").json()
+            self.assertEqual(len(tutorial), 3)
+            self.assertEqual(len({gate["skill"] for gate in tutorial}), len(tutorial))
+            for gate in tutorial:
+                self.assertEqual(sorted(option["points"] for option in gate["choices"]), [0, 10, 20])
+                self.assertTrue(all(option["feedback"] for option in gate["choices"]))
 
     def test_two_seat_room_persists_and_scores_only_closed_gates(self):
         clock = SimpleNamespace(now=100.0)
@@ -33,6 +53,7 @@ class RaceTests(unittest.TestCase):
             patch.object(races, "time", SimpleNamespace(time=lambda: clock.now, monotonic=races.time.monotonic)),
             TestClient(app) as client,
         ):
+            self.login_as(client, "candidate")
             created = client.post("/v1/races", json={"name": "Nightshift", "car": "formula", "difficulty": "hard"})
             self.assertEqual(created.status_code, 201)
             host = created.json()
@@ -127,6 +148,7 @@ class RaceTests(unittest.TestCase):
             patch.object(races, "time", SimpleNamespace(time=lambda: clock.now, monotonic=races.time.monotonic)),
             TestClient(app) as client,
         ):
+            self.login_as(client, "candidate")
             def open_race(host_history, guest_history, difficulty="medium"):
                 host = client.post("/v1/races", json={"name": "Nightshift", "car": "formula",
                                                     "difficulty": difficulty, "previous": host_history}).json()

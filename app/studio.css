@@ -1742,3 +1742,19 @@
 .training-time-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 173px), 1fr)); gap: 8px; }
 .training-detail .dash-card > .ops-muted { margin-top: 12px; }
 .team-member-action { white-space: nowrap; text-align: right; }
+
+
+.candidate-practice-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 20px;
+}
+
+.candidate-practice-links .studio-btn {
+  justify-content: flex-start;
+}
+
+.candidate-practice-links .studio-btn svg:last-child {
+  margin-left: auto;
+}

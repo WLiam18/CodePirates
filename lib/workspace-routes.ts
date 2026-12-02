@@ -39,6 +39,14 @@ export function attemptPath(mode: "account" | "attempt" | "drive", id: string) {
 // Return targets contain only app routes and non-secret record identifiers.
 export function accountDestination(value?: string | null) {
   if (value === "/workspace" || value === "/join") return value;
+  if (
+    value &&
+    /^(?:\/labs(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?|\/games(?:\?room=[2-9A-HJ-NP-Z]{6})?)$/.test(
+      value,
+    )
+  ) {
+    return value;
+  }
   const section = /^\/workspace\?view=([a-z]+)(?:&drive=([a-f0-9]{32}))?$/.exec(
     value ?? "",
   );

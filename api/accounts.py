@@ -146,6 +146,13 @@ def require(request, admin=False):
     return user
 
 
+def require_candidate(request: Request):
+    user = require(request)
+    if user["role"] != "candidate":
+        raise HTTPException(403, "Sign in as a candidate to use this feature.")
+    return user
+
+
 def issue(connection, request, response, user_id):
     now = int(time.time())
     token = secrets.token_urlsafe(32)

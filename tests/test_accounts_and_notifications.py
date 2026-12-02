@@ -101,6 +101,9 @@ class IdentityAndMailTests(unittest.TestCase):
         resumed = "/practice?account=1&id=" + "a" * 32
         self.assertEqual(self.callback(self.client(), "sign-in", "owner-subject", self.owner_email,
                                        next_path=resumed).headers["location"], resumed)
+        for target in ("/labs/session-compaction", "/games?room=ABC234"):
+            self.assertEqual(self.callback(self.client(), "sign-in", "owner-subject", self.owner_email,
+                                           next_path=target).headers["location"], target)
         self.assertEqual(self.callback(self.client(), "sign-in", "owner-subject", self.owner_email,
                                        next_path="https://outside.example").headers["location"], "/workspace")
 
@@ -213,6 +216,10 @@ class IdentityAndMailTests(unittest.TestCase):
         self.assertIn("/join#code=", email["text"])
         self.assertTrue(base64.b64decode(email["attachments"][0]["content"]).startswith(b"\x89PNG"))
         self.assertIn("cid:" + email["attachments"][0]["content_id"], email["html"])
+        self.assertIn("https://proofloop.example/mail/notebook.png", email["html"])
+        welcome = notifications.render("welcome", {"name": "Example Candidate", "workspace": "Personal practice"})
+        self.assertIn("https://proofloop.example/mail/workbench.png", welcome["html"])
+        self.assertIn("max-width:680px", welcome["html"])
 
         record = initial(TEMPLATES[0], "<Candidate>")
         store.create_session(record)

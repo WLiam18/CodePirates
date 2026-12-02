@@ -2,8 +2,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Flag } from "lucide-react";
 import { guides } from "./guides";
+import { requireCandidatePage } from "../../lib/server-account";
+import { WorkspacePending } from "../../components/workspace-pending";
 
-export default function LabsHome() {
+export default async function LabsHome() {
+  if (!(await requireCandidatePage("/labs"))) return <WorkspacePending />;
   return (
     <>
       <section className="labs-cover" aria-labelledby="labs-title">

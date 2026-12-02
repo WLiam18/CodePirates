@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   },
   description:
     "Practical guides to prompting, session compaction, debugging, code verification, and token budgets.",
+  robots: { index: false, follow: false },
 };
 
 export default function LabsLayout({
@@ -28,8 +29,8 @@ export default function LabsLayout({
         <Link className="labs-nav-title" href="/labs">
           Labs
         </Link>
-        <Link className="labs-nav-action" href="/assessments">
-          Try an assessment <ArrowUpRight size={15} />
+        <Link className="labs-nav-action" href="/workspace?view=candidate">
+          My assessments <ArrowUpRight size={15} />
         </Link>
       </header>
       <main id="labs-main" className="labs-width">

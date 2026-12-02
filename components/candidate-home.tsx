@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Clock3, CodeXml, Zap } from "lucide-react";
+import { ArrowRight, BookOpen, Clock3, CodeXml, Flag, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   format,
@@ -92,6 +92,14 @@ export function CandidateHome() {
           unoptimized
         />
       </header>
+      <nav className="candidate-practice-links" aria-label="Candidate practice">
+        <Link className="studio-btn quiet" href="/labs" prefetch={false}>
+          <BookOpen size={17} /> PromptProof Labs <ArrowRight size={15} />
+        </Link>
+        <Link className="studio-btn quiet" href="/games" prefetch={false}>
+          <Flag size={17} /> Prompt Circuit <ArrowRight size={15} />
+        </Link>
+      </nav>
       {!selected && <ErrorBox error={error} />}
       {!selected && busy && <DoodleLoading label="Opening your assessment…" />}
       {!!data?.training?.length && (
