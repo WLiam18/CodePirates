@@ -196,8 +196,8 @@ def generate(messages, key, maximum):
 _laya_slot = BoundedSemaphore(1)
 
 
-def laya_predict(state, questions):
-    if not _laya_slot.acquire(timeout=2):
+def laya_predict(state, questions, *, wait=2, timeout=55):
+    if not _laya_slot.acquire(timeout=wait):
         raise TimeoutError("The local grader is busy.")
     worker_env = {
         name: os.environ[name]
@@ -214,7 +214,7 @@ def laya_predict(state, questions):
             capture_output=True,
             text=True,
             check=True,
-            timeout=55,
+            timeout=timeout,
         )
         return json.loads(result.stdout)
     finally:

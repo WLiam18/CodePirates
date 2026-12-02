@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api import accounts, races, store
+from api import accounts, circuit_coach, intelligence, races, store
 from api.circuit_bank import BANK
 from api.main import app
 
@@ -51,6 +51,7 @@ class RaceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.multiple(store, SQLITE_PATH=Path(folder) / "race.sqlite", DATABASE_URL=""),
             patch.object(races, "time", SimpleNamespace(time=lambda: clock.now, monotonic=races.time.monotonic)),
+            patch.object(circuit_coach, "time", SimpleNamespace(time=lambda: clock.now)),
             TestClient(app) as client,
         ):
             self.login_as(client, "candidate")
@@ -65,6 +66,8 @@ class RaceTests(unittest.TestCase):
             guest = client.post(url + "/join", json={"name": "Overclock", "car": "wedge"}).json()
             self.assertEqual(guest["room"]["difficulty"], "hard")
             guest_token = {"X-Race-Token": guest["token"]}
+            coaching_url = "/v1/circuit-coach"
+            guest_seat = {"code": host["room"]["code"], "token": guest["token"]}
             self.assertEqual(client.post(url + "/join", json={"name": "Third", "car": "formula"}).status_code, 409)
             self.assertEqual(client.post(url + "/start", headers=guest_token).status_code, 403)
             updated = client.post(url + "/car", headers=guest_token, json={"car": "rally"}).json()
@@ -77,6 +80,8 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(restored["players"][1]["car"], "rally")
             started = client.post(url + "/start", headers=host_token).json()
             self.assertEqual(started["state"], "countdown")
+            self.assertEqual(client.post(coaching_url, json=guest_seat).status_code, 409)
+            self.assertEqual(client.post(coaching_url, json={**guest_seat, "token": "A" * 43}).status_code, 404)
             self.assertIsNone(started["gate"])
             self.assertEqual(client.post(url + "/car", headers=guest_token, json={"car": "wedge"}).status_code, 409)
             self.assertEqual(client.post(url + "/answer", headers=host_token, json={"gate": 0, "choice": 0}).status_code, 409)
@@ -126,6 +131,7 @@ class RaceTests(unittest.TestCase):
                 latest = client.get(url, headers=guest_token).json()
                 self.assertEqual(latest["players"][0]["boosts"], [20] * (index + 1))
                 self.assertIn("feedback", latest["you"]["receipts"][-1])
+                self.assertNotIn("options", latest["you"]["receipts"][-1])
                 self.assertNotIn("receipts", latest["players"][0])
 
             self.assertEqual(skills, set(races.SKILLS))
@@ -136,6 +142,31 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(scoreboard["state"], "results")
             self.assertEqual(scoreboard["winners"], [started["host"]])
             self.assertEqual([driver["score"] for driver in scoreboard["players"]], [100, 40])
+            guest_result = client.get(url, headers=guest_token).json()
+            receipts = guest_result["you"]["receipts"]
+            self.assertEqual(len(receipts), races.GATES)
+            for row in receipts:
+                self.assertEqual(sorted(option["points"] for option in row["options"]), [0, 10, 20])
+                self.assertTrue(all(option["feedback"] for option in row["options"]))
+                if row["selected_index"] is not None:
+                    self.assertEqual(row["options"][row["selected_index"]]["text"], row["selected"])
+            self.assertEqual(sum(row["selected_index"] is None for row in receipts), 1)
+            history = client.post("/v1/races/history", json={"previous": [guest_seat]}).json()
+            self.assertEqual(history[0]["receipts"], receipts)
+
+            def pick_alternative(state, questions, **_):
+                self.assertNotIn("Nightshift", state)
+                choice = list(questions["focus"]["criteria"])[1]
+                return {"focus": {"choice": choice, "probabilities": {choice: 0.9}}}
+
+            with patch.object(intelligence, "laya_predict", side_effect=pick_alternative):
+                tip = client.post(coaching_url, json=guest_seat).json()
+            self.assertEqual(tip["source"], "laya")
+            self.assertEqual(tip["tip"], receipts[tip["gate"]]["best_feedback"])
+            with patch.object(intelligence, "laya_predict", side_effect=TimeoutError):
+                fallback = client.post(coaching_url, json=guest_seat).json()
+            self.assertEqual(fallback["source"], "guide")
+            self.assertEqual(client.get(url, headers=guest_token).json()["winners"], scoreboard["winners"])
 
             clock.now += races.ROOM_SECONDS
             self.assertEqual(client.get(url, headers=host_token).status_code, 410)

@@ -925,15 +925,15 @@ body:has(.pc-page) {
   margin-top: 20px;
 }
 .pc-review details {
-  margin: 4px 0;
-  padding: 8px 12px;
+  margin: 8px 0;
+  padding: 6px 16px;
   border: 1px solid var(--pc-border);
-  border-radius: 4px;
+  border-radius: 12px;
   background: var(--pc-white);
 }
 .pc-review summary {
   cursor: pointer;
-  min-height: 34px;
+  min-height: 44px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -951,6 +951,81 @@ body:has(.pc-page) {
 }
 .pc-review details strong {
   color: var(--pc-ink);
+}
+.pc-review summary > span:first-child {
+  font-weight: 600;
+}
+.pc-review summary svg {
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+.pc-review details[open] > summary svg {
+  transform: rotate(180deg);
+}
+.pc-review-body {
+  padding-bottom: 10px;
+}
+.pc-review-body > p:first-child {
+  margin: 2px 0 14px;
+}
+.pc-review-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pc-review-options li {
+  padding: 10px 12px;
+  border: 1px solid var(--pc-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.pc-review-options li[data-chosen] {
+  background: var(--pc-green-light);
+  border-color: var(--pc-green);
+}
+.pc-review-option-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 0.82rem;
+  color: var(--pc-green);
+}
+.pc-review-option-points {
+  margin-inline-start: auto;
+  font-family: var(--pc-mono);
+  color: var(--pc-muted);
+}
+.pc-review-options li p {
+  margin: 4px 0 0;
+}
+.pc-review-options li .pc-review-prompt {
+  color: var(--pc-ink);
+  font-weight: 500;
+}
+.pc-race-coaching {
+  margin: 8px 0 14px;
+}
+.pc-race-coaching > div {
+  padding: 12px 16px;
+  border-inline-start: 3px solid var(--pc-green);
+  background: var(--pc-green-light);
+  border-radius: 0 8px 8px 0;
+  overflow-wrap: anywhere;
+}
+.pc-race-coaching p {
+  margin: 4px 0;
+  color: var(--pc-muted);
+}
+.pc-race-coaching small {
+  color: var(--pc-green);
+}
+.pc-panel-content a.pc-primary {
+  width: fit-content;
+  text-decoration: none;
+  margin-inline-end: 8px;
 }
 
 @media (max-width: 820px) {

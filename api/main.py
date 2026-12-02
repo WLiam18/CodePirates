@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import accounts, drives, google_login, grading, intelligence, notifications, operations, races, runner, store, training
+from . import accounts, circuit_coach, drives, google_login, grading, intelligence, notifications, operations, races, runner, store, training
 from .race_updates import RaceUpdates
 from .catalog import COMMON_RUBRIC
 
@@ -273,6 +273,7 @@ app.include_router(drives.router)
 app.include_router(operations.router)
 app.include_router(training.router)
 app.include_router(races.router)
+app.include_router(circuit_coach.router)
 
 @app.middleware("http")
 async def verify_proxy(request: Request, call_next):

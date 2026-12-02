@@ -14,6 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { requestWhenReady } from "../../components/types";
 import {
   assetRoot,
   carInfo,
@@ -24,9 +25,11 @@ import {
   type CarId,
   type Driver,
   type FrameSource,
+  type PracticeFocus,
   type PromptGate,
   type RaceRoom,
   type Receipt,
+  type Seat,
   type TutorialQuestion,
 } from "./race-model";
 
@@ -335,35 +338,97 @@ function RaceResult({
   );
 }
 
-export function ReviewChoices({ receipts }: { receipts: Receipt[] }) {
+export function ReviewChoices({
+  receipts,
+  openFirst = false,
+}: {
+  receipts: Receipt[];
+  openFirst?: boolean;
+}) {
   return receipts.map((receipt) => (
-    <details key={receipt.index}>
+    <details key={receipt.index} open={openFirst && receipt.index === 0}>
       <summary>
         <span>
           {receipt.index + 1}. {receipt.skill}
         </span>
         <span>
-          {receipt.points}/20 <ChevronDown size={16} />
+          {receipt.selected === null ? "Missed · " : ""}
+          {receipt.points}/20 <ChevronDown size={16} aria-hidden="true" />
         </span>
       </summary>
-      <div>
+      <div className="pc-review-body">
         <p>{receipt.task}</p>
-        <p>
-          <strong>Your prompt</strong> {receipt.selected ?? "Gate missed"}
-        </p>
-        <p>{receipt.feedback}</p>
-        {receipt.points < 20 && (
-          <p>
-            <strong>Try this</strong> {receipt.best} {receipt.best_feedback}
-          </p>
+        {receipt.options ? (
+          <ol className="pc-review-options" aria-label="Prompt options and feedback">
+            {receipt.options.map((option, index) => (
+              <li key={index} data-chosen={receipt.selected_index === index ? "" : undefined}>
+                <div className="pc-review-option-meta">
+                  <strong>Option {index + 1}</strong>
+                  {receipt.selected_index === index && <span>Your choice</span>}
+                  {option.points === 20 && <span>Best prompt</span>}
+                  <span className="pc-review-option-points">{option.points}/20</span>
+                </div>
+                <p className="pc-review-prompt">{option.text}</p>
+                <p>{option.feedback}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <>
+            <p><strong>Your prompt</strong> {receipt.selected ?? "Gate missed"}</p>
+            <p>{receipt.feedback}</p>
+            {receipt.points < 20 && (
+              <p><strong>Best prompt</strong> {receipt.best} {receipt.best_feedback}</p>
+            )}
+          </>
         )}
       </div>
     </details>
   ));
 }
 
+function RaceCoaching({ seat }: { seat: Seat }) {
+  const [tip, setTip] = useState<PracticeFocus>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function getTip() {
+    setPending(true);
+    setError("");
+    try {
+      setTip(await requestWhenReady<PracticeFocus>("/circuit-coach", {
+        method: "POST",
+        data: seat,
+        signal: AbortSignal.timeout(32_000),
+      }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Couldn't load your practice tip.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="pc-race-coaching">
+      {tip ? (
+        <div role="status">
+          <strong>Practice next · Gate {tip.gate + 1}, {tip.skill}</strong>
+          <p>{tip.tip}</p>
+          {tip.source === "laya" && <small>Selected with Laya</small>}
+        </div>
+      ) : (
+        <button className="pc-secondary" type="button" disabled={pending} onClick={getTip}>
+          {pending ? "Finding a practice tip…" : "Get a practice tip"}
+        </button>
+      )}
+      {error && <p className="pc-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 export function RaceArena({
   room,
+  seat,
   serverTime,
   connected,
   busy,
@@ -372,6 +437,7 @@ export function RaceArena({
   toGarage,
 }: {
   room: RaceRoom;
+  seat?: Seat;
   serverTime: (now?: number) => number;
   connected: boolean;
   busy: string;
@@ -522,8 +588,17 @@ export function RaceArena({
                 </span>
               </div>
               <div className="pc-panel-content">
-                {latest && <CoachNote receipt={latest} />}
-                {!latest && (
+                {finished ? (
+                  <>
+                    <h2>You scored {own?.score ?? 0} / {room.gate_count * 20}</h2>
+                    <p>See what each prompt did well and which details were missing.</p>
+                    <a href="#pc-debrief" className="pc-primary">
+                      Review {room.gate_count} gates <ChevronDown size={16} aria-hidden="true" />
+                    </a>
+                  </>
+                ) : latest ? (
+                  <CoachNote receipt={latest} />
+                ) : (
                   <>
                     <h2>Get ready to choose.</h2>
                     <p>
@@ -555,8 +630,9 @@ export function RaceArena({
         <>
           <RaceResult room={room} toGarage={toGarage} />
           <section className="pc-review" aria-labelledby="pc-debrief">
-            <h2 id="pc-debrief">Review your choices</h2>
-            <ReviewChoices receipts={room.you.receipts} />
+            <h2 id="pc-debrief">Race debrief</h2>
+            {seat && <RaceCoaching seat={seat} />}
+            <ReviewChoices receipts={room.you.receipts} openFirst />
           </section>
         </>
       )}
@@ -574,8 +650,7 @@ export function TutorialArena({
   toGarage: () => void;
 }) {
   const [index, setIndex] = useState(0);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const [points, setPoints] = useState(0);
+  const [selections, setSelections] = useState<number[]>([]);
   const [camera, setCamera] = useState<CameraView>("chase");
   const [done, setDone] = useState(false);
   const motion = useRef({
@@ -587,6 +662,11 @@ export function TutorialArena({
     boost: false,
   });
   const question = questions[index];
+  const chosen = selections[index] ?? null;
+  const points = selections.reduce(
+    (total, choice, gate) => total + questions[gate].choices[choice].points,
+    0,
+  );
   const answer = chosen === null ? undefined : question.choices[chosen];
   const best = question.choices.reduce((a, b) => (a.points > b.points ? a : b));
   const frame: FrameSource = useRef(() => ({
@@ -618,8 +698,9 @@ export function TutorialArena({
   function choose(choice: number) {
     if (chosen !== null) return;
     const award = question.choices[choice].points;
-    setChosen(choice);
-    setPoints((previous) => previous + award);
+    setSelections((previous) =>
+      previous.length === index ? [...previous, choice] : previous,
+    );
     motion.current = {
       ...motion.current,
       anchor: 0,
@@ -651,7 +732,6 @@ export function TutorialArena({
       duration: 12500,
       boost: false,
     };
-    setChosen(null);
     setIndex((previous) => previous + 1);
   }
 
@@ -690,9 +770,11 @@ export function TutorialArena({
                 <Trophy size={25} />
                 <h2>You finished the practice lap.</h2>
                 <p>
-                  Give the AI a clear target, one useful example, or the
-                  evidence it needs to fix a problem.
+                  Review the options to see what made each prompt stronger or weaker.
                 </p>
+                <a href="#pc-practice-debrief" className="pc-primary">
+                  Review your choices <ChevronDown size={16} aria-hidden="true" />
+                </a>
                 <button className="pc-primary" type="button" onClick={toGarage}>
                   Back to garage <ArrowRight size={16} />
                 </button>
@@ -739,6 +821,31 @@ export function TutorialArena({
           </div>
         </section>
       </div>
+      {done && (
+        <section className="pc-review" aria-labelledby="pc-practice-debrief">
+          <h2 id="pc-practice-debrief">Practice lap debrief</h2>
+          <ReviewChoices
+            openFirst
+            receipts={selections.map((selectedIndex, gate) => {
+              const { skill, task, choices } = questions[gate];
+              const selected = choices[selectedIndex];
+              const best = choices.reduce((a, b) => (a.points > b.points ? a : b));
+              return {
+                index: gate,
+                skill,
+                task,
+                points: selected.points,
+                selected: selected.text,
+                feedback: selected.feedback,
+                best: best.text,
+                best_feedback: best.feedback,
+                options: choices,
+                selected_index: selectedIndex,
+              };
+            })}
+          />
+        </section>
+      )}
     </>
   );
 }

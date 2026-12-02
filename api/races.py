@@ -210,17 +210,20 @@ def award(room, player, gate):
     return options(room, gate)[choice]["points"] if choice is not None else 0
 
 
-def receipt(room, player, gate):
+def receipt(room, player, gate, full=False):
     question = room_questions(room)[gate]
     choices = options(room, gate)
     best = max(choices, key=lambda choice: choice["points"])
     chosen = player["answers"].get(str(gate))
     choice = choices[chosen] if chosen is not None else None
-    return {"index": gate, "skill": question["skill"], "task": question["task"],
-            "points": choice["points"] if choice else 0,
-            "best": best["text"], "selected": choice["text"] if choice else None,
-            "feedback": choice["feedback"] if choice else "This gate closed before you chose a prompt.",
-            "best_feedback": best["feedback"]}
+    result = {"index": gate, "skill": question["skill"], "task": question["task"],
+              "points": choice["points"] if choice else 0,
+              "best": best["text"], "selected": choice["text"] if choice else None,
+              "feedback": choice["feedback"] if choice else "This gate closed before you chose a prompt.",
+              "best_feedback": best["feedback"]}
+    if full:
+        result.update(options=choices, selected_index=chosen)
+    return result
 
 
 def view(room, revision, player, now=None):
@@ -260,7 +263,7 @@ def view(room, revision, player, now=None):
             "gate": gate, "winners": winners,
             "you": {"id": player["id"],
                     "locked_choice": player["answers"].get(str(gate_index)) if gate_index is not None else None,
-                    "receipts": [receipt(room, player, index) for index in closed]}}
+                    "receipts": [receipt(room, player, index, full=state == "results") for index in closed]}}
 
 
 @router.get("/tutorial")
@@ -283,7 +286,7 @@ def history(payload: RaceHistory, request: Request):
         if finished > now:
             continue
         opponent = next(p for p in room["players"] if p["id"] != player["id"])
-        receipts = [receipt(room, player, index) for index in range(GATES)]
+        receipts = [receipt(room, player, index, full=True) for index in range(GATES)]
         results.append({"id": player["id"], "code": room["code"],
                         "difficulty": room.get("difficulty", "easy"), "finished": finished,
                         "opponent": opponent["name"], "score": sum(row["points"] for row in receipts),

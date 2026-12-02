@@ -592,6 +592,7 @@ export function PromptCircuit() {
             <RaceArena
               key={room.code}
               room={room}
+              seat={race.seat}
               serverTime={race.serverTime}
               connected={race.connected}
               busy={race.busy}

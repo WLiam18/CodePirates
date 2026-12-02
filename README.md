@@ -96,6 +96,8 @@ The host picks Easy, Medium, or Hard. Each race draws one question per skill fro
 
 Each gate has a scenario and a short decision criterion. Easy, Medium, and Hard allow up to 25, 35, and 50 seconds per gate respectively. When both drivers lock a choice, the server reveals the feedback and advances the race early. Answer speed does not affect points.
 
+After a duel or solo practice lap, the debrief shows the player's choice, points, the strongest prompt, and the authored feedback for all three options. Duel players can request a practice tip after the finish. Laya can choose one of the two weakest attempted gates as a practice focus using that driver's answers. If the grader is busy or uncertain, the game uses the authored guide. Points and the finish order come from the answer key.
+
 The race feed pushes committed room changes over server-sent events. For a deployment with multiple API processes, use a session-mode or direct PostgreSQL connection so the LISTEN relay can fan out changes across processes. Clients that reconnect with their saved seat receive the latest room snapshot and recalibrate their clocks.
 
 The original glTF assets and garage renders can be regenerated with `blender -b -t 4 -P scripts/circuit_assets.py`.

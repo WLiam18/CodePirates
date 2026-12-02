@@ -53,6 +53,17 @@ export type Receipt = {
   selected: string | null;
   feedback: string;
   best_feedback: string;
+  options?: PromptOption[];
+  selected_index?: number | null;
+};
+
+type PromptOption = { text: string; points: number; feedback: string };
+
+export type PracticeFocus = {
+  gate: number;
+  skill: string;
+  tip: string;
+  source: "guide" | "laya";
 };
 
 export type RaceTiming = {
@@ -93,7 +104,7 @@ export type RaceHistoryEntry = {
 export type TutorialQuestion = {
   skill: string;
   task: string;
-  choices: { text: string; points: number; feedback: string }[];
+  choices: PromptOption[];
 };
 
 export type FrameDriver = Pick<Driver, "id" | "car" | "lane"> & {
