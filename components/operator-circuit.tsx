@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Flag, Plus } from "lucide-react";
 import { DoodleLoading } from "./doodle-loading";
-import { ErrorBox, Pill } from "./ui";
+import { ErrorBox } from "./ui";
 import { requestWhenReady } from "./types";
 
 const levels = ["easy", "medium", "hard"] as const;
@@ -91,59 +91,82 @@ export function OperatorCircuit() {
   }
 
   return (
-    <section aria-labelledby="ops-circuit-title">
-      <div className="dash-heading">
-        <div>
-          <h2 id="ops-circuit-title">Prompt Circuit</h2>
-          <p>Edit questions and feedback for future duels.</p>
+    <div className="ops-circuit">
+      <section className="ops-card ops-circuit-access" aria-labelledby="ops-circuit-access-title">
+        <div className="ops-circuit-access-title">
+          <span className="ops-kpi-icon"><Flag size={17} aria-hidden="true" /></span>
+          <div>
+            <h2 id="ops-circuit-access-title">Duel access</h2>
+            <p>{circuit.enabled ? "Players can start new duels." : "Players can finish existing duels."}</p>
+          </div>
         </div>
-        <div className="ops-actions">
-          <Pill tone={circuit.enabled ? "green" : "amber"}>
-            {circuit.enabled ? "New duels open" : "New duels paused"}
-          </Pill>
+        <div className="ops-circuit-controls">
+          <span className={`ops-status ${circuit.enabled ? "active" : "waiting"}`}>
+            {circuit.enabled ? "Open" : "Paused"}
+          </span>
           <button type="button" className="studio-btn quiet" disabled={busy}
             onClick={() => void toggle(!circuit.enabled)}>
             {circuit.enabled ? "Pause new duels" : "Resume new duels"}
           </button>
         </div>
-      </div>
+      </section>
       <ErrorBox error={error} />
       {notice && <p className="ops-circuit-notice" role="status">{notice}</p>}
-      <div className="manage-grid">
-        <section className="panel manage-side ops-circuit-list" aria-label="Circuit question bank">
-          <label>
+      <div className="ops-circuit-grid">
+        <section className="ops-card ops-circuit-list" aria-labelledby="ops-circuit-bank-title">
+          <div className="ops-card-heading">
+            <div>
+              <h2 id="ops-circuit-bank-title">Question bank</h2>
+              <p>{questions.length} {questions.length === 1 ? "question" : "questions"}</p>
+            </div>
+            <button type="button" className="studio-btn quiet" disabled={busy} onClick={() =>
+              select({
+                id: "custom-" + crypto.randomUUID(), difficulty: level, skill: circuit.skills[0],
+                task: "", brief: "", published: false,
+                choices: [20, 10, 0].map((points) => ({ points, text: "", feedback: "" })),
+              })
+            }><Plus size={15} /> New question</button>
+          </div>
+          <label className="ops-circuit-filter">
             Difficulty
             <select value={level} disabled={busy} onChange={(event) => {
               setLevel(event.target.value as Level);
               select();
             }}>
-              {levels.map((value) => <option key={value}>{value}</option>)}
+              {levels.map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
             </select>
           </label>
-          <button type="button" className="btn secondary" disabled={busy} onClick={() =>
-            select({
-              id: "custom-" + crypto.randomUUID(), difficulty: level, skill: circuit.skills[0],
-              task: "", brief: "", published: false,
-              choices: [20, 10, 0].map((points) => ({ points, text: "", feedback: "" })),
-            })
-          }><Plus size={16} /> New question</button>
-          <ul>
-            {questions.map((item) => (
-              <li key={item.id}>
-                <button type="button" aria-pressed={item.id === selected?.id} disabled={busy}
-                  onClick={() => select(item)}>
-                  <strong>{item.task}</strong>
-                  <small>{item.skill} · {item.published ? "Published" : "Draft"}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {questions.length ? (
+            <ul>
+              {questions.map((item) => (
+                <li key={item.id}>
+                  <button type="button" aria-pressed={item.id === selected?.id} disabled={busy}
+                    onClick={() => select(item)}>
+                    <strong>{item.task}</strong>
+                    <small>
+                      {item.skill}
+                      <span className={`ops-status ${item.published ? "active" : "invited"}`}>
+                        {item.published ? "Published" : "Draft"}
+                      </span>
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="ops-empty">No {level} questions yet.</p>}
         </section>
-        {selected && (
-          <form className="panel ops-circuit-form" onSubmit={(event) => {
+        {selected ? (
+          <form className="ops-card ops-circuit-form" aria-labelledby="ops-circuit-editor-title" onSubmit={(event) => {
             event.preventDefault();
             void save(selected, true);
           }}>
+            <div className="ops-card-heading">
+              <div>
+                <h2 id="ops-circuit-editor-title">{questions.some((item) => item.id === selected.id) ? "Edit question" : "New question"}</h2>
+                <p className="ops-circuit-level">{selected.difficulty} difficulty</p>
+              </div>
+              <span className={`ops-status ${selected.published ? "active" : "invited"}`}>{selected.published ? "Published" : "Draft"}</span>
+            </div>
             <fieldset disabled={busy}>
               <label>
                 Skill
@@ -157,31 +180,37 @@ export function OperatorCircuit() {
                   onChange={(event) => setDraft({ ...selected, task: event.target.value })} />
               </label>
               <label>
-                What should the player look for? (optional)
+                Player hint (optional)
                 <textarea maxLength={300} rows={2} value={selected.brief ?? ""}
                   onChange={(event) => setDraft({ ...selected, brief: event.target.value })} />
               </label>
-              {selected.choices.map((choice, index) => {
-                function updateChoice(field: "text" | "feedback", value: string) {
-                  const choices = selected.choices.map((item, position) =>
-                    position === index ? { ...item, [field]: value } : item);
-                  setDraft({ ...selected, choices });
-                }
-                return (
-                  <div className="ops-circuit-choice" key={choice.points}>
-                    <h3>{["Strongest prompt", "Partial answer", "Weak answer"][index]} <small>{choice.points} points</small></h3>
-                    <label>Prompt
-                      <textarea required maxLength={500} rows={2} value={choice.text}
-                        onChange={(event) => updateChoice("text", event.target.value)} />
-                    </label>
-                    <label>Feedback
-                      <textarea required maxLength={500} rows={2} value={choice.feedback}
-                        onChange={(event) => updateChoice("feedback", event.target.value)} />
-                    </label>
-                  </div>
-                );
-              })}
-              <div className="ops-actions">
+              <div className="ops-circuit-options">
+                <h3>Answer choices</h3>
+                {selected.choices.map((choice, index) => {
+                  function updateChoice(field: "text" | "feedback", value: string) {
+                    const choices = selected.choices.map((item, position) =>
+                      position === index ? { ...item, [field]: value } : item);
+                    setDraft({ ...selected, choices });
+                  }
+                  return (
+                    <div className="ops-circuit-choice" key={choice.points} role="group" aria-labelledby={`ops-circuit-choice-${index}`}>
+                      <div className="ops-circuit-choice-heading">
+                        <h4 id={`ops-circuit-choice-${index}`}>{["Strongest prompt", "Partial answer", "Weak answer"][index]}</h4>
+                        <span>{choice.points} points</span>
+                      </div>
+                      <label>Prompt
+                        <textarea required maxLength={500} rows={2} value={choice.text}
+                          onChange={(event) => updateChoice("text", event.target.value)} />
+                      </label>
+                      <label>Feedback
+                        <textarea required maxLength={500} rows={2} value={choice.feedback}
+                          onChange={(event) => updateChoice("feedback", event.target.value)} />
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="ops-actions ops-circuit-form-actions">
                 <button type="button" className="studio-btn quiet" onClick={() => void save(selected, false)}>
                   {selected.published ? "Unpublish" : "Save draft"}
                 </button>
@@ -191,8 +220,8 @@ export function OperatorCircuit() {
               </div>
             </fieldset>
           </form>
-        )}
+        ) : <p className="ops-card ops-meta">Choose a question to edit or add one to this difficulty.</p>}
       </div>
-    </section>
+    </div>
   );
 }
