@@ -166,7 +166,8 @@ export function TrainingCohorts({
           <h1>Training cohorts</h1>
           <p>
             Enroll a group once, schedule practice rounds, and track progress
-            over time. Learners check in with their own candidate accounts.
+            over time. Each cohort belongs to your organization. Invited learners
+            use their own accounts to access their assigned rounds.
           </p>
         </div>
       </div>

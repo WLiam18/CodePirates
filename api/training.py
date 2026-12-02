@@ -166,12 +166,13 @@ def export_progress(cohort_id: str, request: Request):
 def learner_rounds(user_id):
     with store.db() as connection:
         rows = connection.execute(store.sql("""
-            SELECT i.code, c.name, d.name, d.opens, d.closes, i.session_id, s.data
+            SELECT i.code, c.name, w.name, d.name, d.opens, d.closes, i.session_id, s.data
             FROM training_members m JOIN training_cohorts c ON c.id = m.cohort_id
+            JOIN workspaces w ON w.id = c.workspace_id
             JOIN training_invites f ON f.member_id = m.id JOIN drive_invites i ON i.code = f.code
             JOIN drives d ON d.id = i.drive_id LEFT JOIN sessions s ON s.id = i.session_id
             WHERE m.account_id = ? ORDER BY d.opens DESC, d.id
         """), (user_id,))
-        return [dict(code=drives.code_for_display(code), cohort=cohort, name=name, opens=opens, closes=closes,
+        return [dict(code=drives.code_for_display(code), cohort=cohort, organization=organization, name=name, opens=opens, closes=closes,
                      window=drives.drive_state(opens, closes), session_id=session_id, status=drives.status_for(data))
-                for code, cohort, name, opens, closes, session_id, data in rows]
+                for code, cohort, organization, name, opens, closes, session_id, data in rows]

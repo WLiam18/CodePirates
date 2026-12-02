@@ -24,6 +24,7 @@ type Attempt = Pick<
 type TrainingRound = {
   code: string;
   cohort: string;
+  organization: string;
   name: string;
   opens: number;
   closes: number;
@@ -81,7 +82,7 @@ export function CandidateHome() {
       <header className="studio-workbench-intro">
         <div>
           <h1>My assessments</h1>
-          <p>Choose a challenge, work with the assistant, and run the tests.</p>
+          <p>Open an assigned assessment or choose a challenge for independent practice.</p>
         </div>
         <Image
           className="workbench-illustration"
@@ -115,7 +116,7 @@ export function CandidateHome() {
               <li key={round.code}>
                 <strong>{round.name}</strong>
                 <p>
-                  {round.cohort} ·{" "}
+                  {round.organization} · {round.cohort} ·{" "}
                   {round.status === "complete"
                     ? "Submitted"
                     : round.window === "closed"
@@ -158,7 +159,7 @@ export function CandidateHome() {
       )}
       <section className="dash-card" aria-labelledby="available-heading">
         <div className="dash-card-title">
-          <h2 id="available-heading">Available challenges</h2>
+          <h2 id="available-heading">Independent practice</h2>
         </div>
         {!data ? (
           <div className="dash-empty">

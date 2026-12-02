@@ -24,6 +24,7 @@ import {
   format,
   languageName,
   request,
+  requestWhenReady,
   stageName,
   time,
 } from "./types";
@@ -99,10 +100,12 @@ export function Admin({
   workspace,
   initial,
   changed,
+  operator = false,
 }: {
   workspace: string;
   initial: Challenge[];
   changed: () => void;
+  operator?: boolean;
 }) {
   const [records, setRecords] = useState(initial);
   const [selected, setSelected] = useState<EditorState | undefined>(
@@ -151,14 +154,16 @@ export function Admin({
     setError("");
     setNotice("");
     try {
+      if (selected.newId && records.some((record) => record.id === item.id))
+        throw new Error("This challenge ID already exists. Choose another ID.");
       const payload = {
         ...item,
         published,
         cases: JSON.parse(selected.cases),
         rubric: JSON.parse(selected.rubric),
       };
-      const result = await request<Challenge>(
-        "/admin/challenges/" + encodeURIComponent(item.id),
+      const result = await requestWhenReady<Challenge>(
+        (operator ? "/operations/challenges/" : "/admin/challenges/") + encodeURIComponent(item.id),
         { method: "PUT", data: payload, workspace },
       );
       setRecords((previous) =>
@@ -181,8 +186,12 @@ export function Admin({
     <>
       <div className="page-heading headings-row">
         <div>
-          <h1>Challenges</h1>
-          <p>Configure, validate, and launch timed assessments.</p>
+          {operator ? <h2>Global assessments</h2> : <h1>Workspace challenges</h1>}
+          <p>
+            {operator
+              ? "Publish challenges to ProofLoop’s independent practice library."
+              : "Publish challenges for your cohorts, placement drives, and individual invites."}
+          </p>
         </div>
         <button className="btn primary" onClick={create}>
           <Plus size={17} /> New challenge
@@ -379,7 +388,7 @@ export function Admin({
               )}
             </div>
             <div className="management-actions">
-              {item.published && workspace && (
+              {item.published && (operator || workspace) && (
                 <button
                   className="btn secondary small"
                   onClick={async () => {

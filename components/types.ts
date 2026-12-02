@@ -170,6 +170,7 @@ export type AvatarId =
   | "wavy"
   | "star-glasses";
 export type Account = {
+  operator_available?: boolean;
   id: string;
   name: string;
   email: string;

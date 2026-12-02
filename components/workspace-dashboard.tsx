@@ -15,6 +15,7 @@ import {
   GraduationCap,
   LogOut,
   ListChecks,
+  ShieldCheck,
   UsersRound,
 } from "lucide-react";
 import { Logo } from "./identity";
@@ -159,6 +160,11 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
                 {label}
               </Link>
             ))}
+          {account.operator_available && (
+            <Link href="/operations" prefetch={false}>
+              <ShieldCheck size={18} /> Operations
+            </Link>
+          )}
         </nav>
         <div className="dash-sidebar-footer">
           {user.demo ? (

@@ -134,6 +134,8 @@ def google_available():
 
 def account_settings(user):
     return {**user, "google_connected": bool(user.get("google_connected")), "google_available": google_available(),
+            "operator_available": bool(user.get("google_connected") and not user["demo"] and
+                                       user["id"] == os.getenv("PROOFLOOP_OPERATOR_ACCOUNT_ID")),
             "email_mode": "disabled" if user["demo"] else notifications.mail_mode()}
 
 

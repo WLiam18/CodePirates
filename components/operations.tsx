@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowUpRight,
   Building2,
@@ -13,7 +14,31 @@ import { DoodleLoading } from "./doodle-loading";
 import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
 import { Logo } from "./identity";
 import { ErrorBox, Pill } from "./ui";
-import { requestWhenReady, RequestError } from "./types";
+import { requestWhenReady, RequestError, type Challenge } from "./types";
+
+const Admin = dynamic(() => import("./management").then((module) => module.Admin));
+const OperatorCircuit = dynamic(() => import("./operator-circuit").then((module) => module.OperatorCircuit));
+const sections = [
+  ["clients", "Client workspaces"],
+  ["assessments", "Global assessments"],
+  ["circuit", "Prompt Circuit"],
+] as const;
+
+function GlobalAssessments() {
+  const [items, setItems] = useState<Challenge[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    requestWhenReady<Challenge[]>("/operations/challenges", { signal: controller.signal })
+      .then(setItems)
+      .catch((failure: Error) => {
+        if (!controller.signal.aborted) setError(failure.message);
+      });
+    return () => controller.abort();
+  }, []);
+  if (items) return <Admin workspace="" initial={items} changed={() => {}} operator />;
+  return error ? <ErrorBox error={error} /> : <DoodleLoading label="Loading global assessments…" />;
+}
 
 type Client = {
   id: string;
@@ -32,6 +57,7 @@ type Dashboard = {
 };
 
 export function Operations() {
+  const [section, setSection] = useState<(typeof sections)[number][0]>("clients");
   const [dashboard, setDashboard] = useState<Dashboard>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -159,13 +185,29 @@ export function Operations() {
       <div className="dashboard-main">
         <div className="dash-heading">
           <div>
-            <h1>Client operations</h1>
+            <h1>ProofLoop operations</h1>
             <p>
-              Provision workspaces and monitor email activity across ProofLoop.
+              Manage client workspaces, independent assessments, and Prompt Circuit.
             </p>
           </div>
         </div>
         <ErrorBox error={error} />
+        <nav className="ops-sections" aria-label="Operations sections">
+          {sections.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={"studio-btn " + (section === key ? "accent" : "quiet")}
+              aria-pressed={section === key}
+              onClick={() => setSection(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {section === "assessments" && <GlobalAssessments />}
+        {section === "circuit" && <OperatorCircuit />}
+        <div hidden={section !== "clients"}>
         <section className="ops-metrics" aria-label="Service status">
           {[
             [dashboard.clients.length, "Client workspaces"],
@@ -360,6 +402,7 @@ export function Operations() {
             </div>
           )}
         </section>
+        </div>
       </div>
     </main>
   );

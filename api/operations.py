@@ -6,7 +6,8 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from . import accounts, notifications, staff, store
+from . import accounts, circuit_management, notifications, staff, store
+from .challenge_authoring import Challenge, prepare_challenge
 
 router = APIRouter(prefix="/v1/operations")
 COOKIE = "proofloop_operations"
@@ -52,6 +53,42 @@ def require_operator(request):
 
 class ClientSetup(accounts.Invitation):
     name: str = Field(min_length=1, max_length=100)
+
+
+@router.get("/challenges")
+def global_challenges(request: Request):
+    require_operator(request)
+    return store.collection("challenges")
+
+
+@router.put("/challenges/{slug}")
+def save_global_challenge(slug: str, payload: Challenge, request: Request):
+    require_operator(request)
+    accounts.limit(request, "operator-challenge", 30)
+    record = prepare_challenge(slug, payload, store.get("challenges", slug))
+    store.write_challenge(record)
+    return record
+
+
+@router.get("/circuit")
+def circuit(request: Request):
+    require_operator(request)
+    with store.db() as connection:
+        record = circuit_management.read_settings(connection)
+    return {"enabled": record["enabled"], "skills": circuit_management.SKILLS,
+            "questions": circuit_management.catalog(record)}
+
+
+@router.put("/circuit")
+def update_circuit(payload: circuit_management.CircuitControls, request: Request):
+    require_operator(request)
+    return circuit_management.set_controls(payload)
+
+
+@router.put("/circuit/questions/{slug}")
+def update_circuit_question(slug: str, payload: circuit_management.CircuitQuestion, request: Request):
+    require_operator(request)
+    return circuit_management.save_question(slug, payload)
 
 
 @router.get("")

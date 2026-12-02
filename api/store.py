@@ -111,6 +111,7 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS race_rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
+        connection.execute("CREATE TABLE IF NOT EXISTS circuit_settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS demo_workspaces (id TEXT PRIMARY KEY REFERENCES workspaces(id), token TEXT UNIQUE NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, role TEXT NOT NULL, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL)")
@@ -191,14 +192,21 @@ def initialize():
         connection.execute("CREATE INDEX IF NOT EXISTS training_invite_member ON training_invites (member_id)")
         if DATABASE_URL:
             for table in ("operator_sessions", "client_workspaces", "operator_audit", "training_cohorts",
-                          "training_members", "training_rounds", "training_invites"):
+                          "training_members", "training_rounds", "training_invites", "circuit_settings"):
                 connection.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         if DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1":
             connection.execute("GRANT SELECT (status, available_at, claim_until) ON email_outbox TO postgres")
         import_legacy_sqlite(connection)
+        connection.execute("INSERT INTO circuit_settings (id, data) VALUES (1, '{}') ON CONFLICT DO NOTHING")
         for challenge in TEMPLATES:
+            practice = json.dumps({**challenge, "published": True})
             connection.execute(sql("INSERT INTO challenges (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"),
-                               (challenge["id"], json.dumps(challenge)))
+                               (challenge["id"], practice))
+            # These starter exercises were already available to signed-in candidates.
+            # Upgrade untouched seed rows so they stay available in the shared practice catalog.
+            if not challenge["published"]:
+                connection.execute(sql("UPDATE challenges SET data = ? WHERE id = ? AND data = ?"),
+                                   (practice, challenge["id"], json.dumps(challenge)))
 
 
 def import_legacy_sqlite(destination):
@@ -212,7 +220,7 @@ def import_legacy_sqlite(destination):
         "workspace_challenges", "drives", "individual_assessments", "drive_invites",
         "session_workspaces", "candidate_attempts", "google_identities", "google_flows",
         "password_resets", "email_outbox", "client_workspaces", "operator_audit",
-        "training_cohorts", "training_members", "training_rounds", "training_invites",
+        "training_cohorts", "training_members", "training_rounds", "training_invites", "circuit_settings",
     )
     from psycopg import sql as pg
 

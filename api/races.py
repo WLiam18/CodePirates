@@ -11,8 +11,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import accounts, store
-from .circuit_bank import BANK, SKILLS, BRIEFS
+from . import accounts, circuit_management, store
+from .circuit_bank import SKILLS, BRIEFS
 from .circuit_questions import QUESTIONS, TUTORIAL
 
 router = APIRouter(prefix="/v1/races", dependencies=[Depends(accounts.require_candidate)])
@@ -184,14 +184,15 @@ def recently_seen(references):
     return seen
 
 
-def assign_questions(room):
+def assign_questions(room, bank):
     randomizer = secrets.SystemRandom()
     seen = {}
     for player in room["players"]:
         for key, opened in player.pop("seen", {}).items():
             seen[key] = max(seen.get(key, 0), opened)
     selected = []
-    for skill, variants in zip(SKILLS, BANK[room["difficulty"]]):
+    for skill in SKILLS:
+        variants = [question for question in bank if question["skill"] == skill]
         # Random among unseen choices. Once a skill is exhausted, bring back its oldest question.
         shuffled = randomizer.sample(variants, len(variants))
         choice = min(shuffled, key=lambda question: seen.get(question["id"], 0))
@@ -297,6 +298,9 @@ def history(payload: RaceHistory, request: Request):
 
 @router.post("", status_code=201)
 def create(payload: HostSetup, request: Request):
+    with store.db() as connection:
+        if not circuit_management.read_settings(connection)["enabled"]:
+            raise HTTPException(409, "ProofLoop has paused new Circuit duels. You can still take a solo practice lap.")
     accounts.limit(request, "race-create", 8, 600)
     player, token = seat(payload)
     for _ in range(8):
@@ -415,6 +419,10 @@ def choose_car(code: str, payload: CarChoice, request: Request, token: RaceToken
 
 @router.post("/{code}/start")
 def start(code: str, request: Request, token: RaceToken = None):
+    room, _ = load_room(code)
+    participant(room, token)
+    bank = circuit_management.published_questions(room.get("difficulty", "easy"))
+
     def edit(room):
         player = participant(room, token)
         if player["id"] != room["host"]:
@@ -424,7 +432,7 @@ def start(code: str, request: Request, token: RaceToken = None):
         if len(room["players"]) != 2:
             raise HTTPException(409, "Both drivers must be on the grid.")
         if "difficulty" in room:
-            assign_questions(room)
+            assign_questions(room, bank)
         window = WINDOWS[room.get("difficulty", "easy")]
         opens = [FIRST_GATE + index * (window + GATE_BREAK) for index in range(GATES)]
         room["schedule"] = [[offset, offset + window] for offset in opens]

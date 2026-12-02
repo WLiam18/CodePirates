@@ -56,7 +56,9 @@ Approved administrators use **Team access** to invite evaluators, renew or cance
 
 ### Client operations
 
-Open `/operations` and sign in with the approved, existing Google-linked ProofLoop operator account. Its internal account ID is configured as `PROOFLOOP_OPERATOR_ACCOUNT_ID` on the server. Operator sessions have their own cookie and expire after one hour.
+Open `/operations` and choose **Continue with Google** using the approved, existing Google-linked ProofLoop operator account. Approved accounts also see **Operations** in the workspace sidebar. The operator’s internal account ID is configured as `PROOFLOOP_OPERATOR_ACCOUNT_ID` on the server. Operator sessions have their own cookie and expire after one hour.
+
+In **Global assessments**, operators save drafts and validate challenges before publishing them to the independent practice library. Client workspaces use their private challenge libraries and bundled starters for their own assignments. In **Prompt Circuit**, operators edit and publish duel questions by difficulty and skill, review the option feedback, and pause or resume new room creation. Active races retain the questions selected when they started.
 
 Use **Create client workspace** for a new organization. Enter its name and the email of its first administrator. ProofLoop creates an isolated workspace and queues a one-time invitation when external mail is enabled. Share the link privately if mail is unavailable. Use **Renew** to replace an unaccepted invitation. Client administrators can personalize the display name under **Team access → Workspace settings**. Operations retains the original organization name and stable workspace ID, and shows first-admin setup status, provisioning events, database status, and global counts of queued and accepted mail. Client assessments, learner rosters, prompt histories, and scorecards are available to authorized staff within each workspace.
 
@@ -64,7 +66,7 @@ Use **Create client workspace** for a new organization. Enter its name and the e
 
 Workspace administrators open **Training cohorts**, then import an Excel roster containing `Name`, `Email`, and optional `Department` and `Employee ID` columns. Schedule a baseline round and subsequent rounds against the same roster. Each round uses one published challenge for the whole cohort, a check-in window, and a private link per learner. The link requires sign-in with the invited email. After first check-in, the learner sees the cohort's assignments in **My assessments**.
 
-Cohort learners keep their own candidate accounts. The organization’s staff can review attempts from their assigned rounds. In **Scorecards**, choose an assessment type and select a specific cohort or placement drive. Individual invitations have their own scorecards under **Assessments**. The displayed metrics and Excel export follow the selected assessment type and group.
+Each cohort belongs to one organization. A learner’s first check-in links their candidate account to the invited cohort. Their assignments then show the organization and cohort in **My training rounds**. Staff can review attempts from their assigned rounds. The organization’s private challenges are available through its cohort rounds, placement drives, and individual invitations. In **Scorecards**, choose an assessment type and select a specific cohort or placement drive. Individual invitations have their own scorecards under **Assessments**. The displayed metrics and Excel export follow the selected assessment type and group.
 
 Administrators and evaluators can see submission status, completed scores, token use, and score changes across rounds. Use **Scorecards** for the full evidence and **Export progress** for an Excel report. Use similarly difficult challenges to interpret score changes. Placement drives continue to support separate recruiting batches.
 

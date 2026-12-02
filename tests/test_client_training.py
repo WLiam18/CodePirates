@@ -12,10 +12,17 @@ import httpx
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from api import google_login, notifications, store
+from api import google_login, notifications, runner, store
+from api.catalog import TEMPLATES
+from api.circuit_management import published_questions
 from api.main import app
 from api.provision_admin import issue_admin_invitation
 from test_placement import iso, xlsx
+
+
+def evaluate_fixture(code, adapter, cases, language):
+    intact = adapter == runner.initial_adapter(language)
+    return [{**case, "passed": intact, "actual": case["expected"], "error": None} for case in cases]
 
 
 class ClientTrainingTests(unittest.TestCase):
@@ -117,6 +124,13 @@ class ClientTrainingTests(unittest.TestCase):
         self.signup(learner, "employee@example.test")
         learner_account = learner.get("/v1/account").json()
         self.signup(other_learner, "other@example.test")
+        private_challenge = {**TEMPLATES[0], "id": "private-training", "title": "Private training exercise"}
+        with patch.object(runner, "evaluate", side_effect=evaluate_fixture):
+            published = owner.put("/v1/admin/challenges/private-training", json=private_challenge)
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertNotIn("private-training", {row["id"] for row in other.get("/v1/admin/challenges").json()})
+        self.assertNotIn("private-training", {row["id"] for row in learner.get("/v1/candidate").json()["challenges"]})
+        self.assertEqual(learner.post("/v1/candidate/challenges/private-training").status_code, 404)
         created = owner.post("/v1/training", data={"name": "Engineering bootcamp"},
                              files={"file": xlsx([("Sam", "employee@example.test", "Engineering", "E-1")])})
         self.assertEqual(created.status_code, 201, created.text)
@@ -127,11 +141,12 @@ class ClientTrainingTests(unittest.TestCase):
         progress = []
         for title, score in (("Baseline", 30), ("Follow-up", 50)):
             now = int(time.time())
-            schedule = {"name": title, "challenge_id": "retry-scheduler", "opens": iso(now + 120), "closes": iso(now + 9500)}
+            schedule = {"name": title, "challenge_id": "private-training", "opens": iso(now + 120), "closes": iso(now + 9500)}
             planned = owner.post(f"/v1/training/{cohort}/rounds", json=schedule)
             self.assertEqual(planned.status_code, 201, planned.text)
             day = planned.json()["id"]
-            self.assertEqual(other.post(f"/v1/training/{cohort}/rounds", json=schedule).status_code, 404)
+            foreign_round = {**schedule, "challenge_id": "retry-scheduler"}
+            self.assertEqual(other.post(f"/v1/training/{cohort}/rounds", json=foreign_round).status_code, 404)
             code = owner.get("/v1/drives/" + day).json()["roster"][0]["code"]
             with store.db() as connection:
                 offset = 1 if title == "Baseline" else 0
@@ -145,6 +160,7 @@ class ClientTrainingTests(unittest.TestCase):
             self.assertEqual(other_learner.post("/v1/check-in/begin", json={"code": code}).status_code, 403)
             begin = learner.post("/v1/check-in/begin", json={"code": code})
             self.assertEqual(begin.status_code, 200, begin.text)
+            self.assertEqual(begin.json()["session"]["challenge"]["id"], "private-training")
             attempt = begin.json()["session"]["id"]
             self.assertEqual(learner.post("/v1/check-in/begin", json={"code": code}).json()["session"]["id"], attempt)
             self.assertEqual(other_learner.get("/v1/candidate/attempts/" + attempt).status_code, 404)
@@ -161,7 +177,10 @@ class ClientTrainingTests(unittest.TestCase):
             self.assertTrue(store.save_session(record))
             self.assertFalse(notifications.training_reminder_due(code.replace("-", "")))
             progress.append(attempt)
-        self.assertEqual(len(learner.get("/v1/candidate").json()["training"]), 2)
+        assignments = learner.get("/v1/candidate").json()["training"]
+        self.assertEqual(len(assignments), 2)
+        self.assertEqual({round["organization"] for round in assignments}, {"client-one"})
+        self.assertEqual(other_learner.get("/v1/candidate").json()["training"], [])
         claimed = learner.get("/v1/account").json()
         self.assertEqual((claimed["role"], claimed["workspace_id"]),
                          ("candidate", learner_account["workspace_id"]))
@@ -177,11 +196,11 @@ class ClientTrainingTests(unittest.TestCase):
         self.assertEqual(workbook.active.max_row, 3)
 
         direct = owner.post("/v1/assessments", json={"name": "Sam", "email": "employee@example.test",
-                                                   "challenge_id": "retry-scheduler"})
+                                                   "challenge_id": "private-training"})
         self.assertEqual(direct.status_code, 201, direct.text)
         now = int(time.time())
         placement = owner.post("/v1/drives", data={"name": "Hiring batch", "opens": iso(now + 120),
-                               "closes": iso(now + 9500), "challenge_ids": ["retry-scheduler"]},
+                               "closes": iso(now + 9500), "challenge_ids": ["private-training"]},
                                files={"file": xlsx([("Sam", "employee@example.test", "Engineering", "E-1")])})
         self.assertEqual(placement.status_code, 201, placement.text)
         placement_id = placement.json()["id"]
@@ -192,6 +211,7 @@ class ClientTrainingTests(unittest.TestCase):
             code = owner.get("/v1/drives/" + campaign).json()["roster"][0]["code"]
             started = self.client().post("/v1/check-in/begin", json={"code": code})
             self.assertEqual(started.status_code, 200, started.text)
+            self.assertEqual(started.json()["session"]["challenge"]["id"], "private-training")
             expected[kind] = {started.json()["session"]["id"]}
         path = "/v1/evaluation"
         for kind, ids in expected.items():
@@ -209,6 +229,72 @@ class ClientTrainingTests(unittest.TestCase):
         self.assertEqual({row[-3] for row in exports[1:]}, {"Training cohort"})
         self.assertEqual({row[-2] for row in exports[1:]}, {"Engineering bootcamp"})
         self.assertEqual({row[-1] for row in exports[1:]}, {"Baseline", "Follow-up"})
+
+    def test_operator_publishes_practice_and_manages_circuit(self):
+        operator = self.client()
+        email = "platform-operator@example.test"
+        self.callback(operator, "sign-up", email)
+        account_id = operator.get("/v1/account").json()["id"]
+        owner, candidate = self.admin("client-library"), self.client()
+        self.signup(candidate, "practice-only@example.test")
+        with patch.dict(os.environ, {"PROOFLOOP_OPERATOR_ACCOUNT_ID": account_id}):
+            self.assertTrue(operator.get("/v1/account").json()["operator_available"])
+            self.assertFalse(owner.get("/v1/account").json()["operator_available"])
+            self.assertEqual(owner.get("/v1/operations/challenges").status_code, 401)
+            self.assertEqual(owner.put("/v1/operations/circuit", json={"enabled": False}).status_code, 401)
+            self.assertEqual(self.callback(operator, "operator", email).headers["location"], "/operations")
+            cookie = next(item for item in operator.cookies.jar if item.name == "proofloop_operations")
+            operator.cookies.set(cookie.name, cookie.value, path="/v1/operations")
+
+            slug = "operator-practice"
+            record = {**TEMPLATES[0], "id": slug, "title": "Global practice exercise", "published": False}
+            route = "/v1/operations/challenges/" + slug
+            self.assertEqual(operator.put(route, json=record).status_code, 200)
+            self.assertEqual(candidate.post("/v1/candidate/challenges/" + slug).status_code, 404)
+            with patch.object(runner, "evaluate", side_effect=evaluate_fixture):
+                published = operator.put(route, json={**record, "published": True})
+            self.assertEqual(published.status_code, 200, published.text)
+            library = candidate.get("/v1/candidate").json()["challenges"]
+            practice = next(row for row in library if row["id"] == slug)
+            self.assertNotIn("reference", practice)
+            self.assertTrue(all(not row.get("hidden") for row in practice["cases"]))
+            self.assertEqual(candidate.post("/v1/candidate/challenges/" + slug).status_code, 200)
+            self.assertNotIn(slug, {row["id"] for row in owner.get("/v1/admin/challenges").json()})
+            self.assertEqual(owner.post("/v1/assessments", json={"name": "Private candidate",
+                             "email": "invite@example.test", "challenge_id": slug}).status_code, 422)
+
+            circuit = "/v1/operations/circuit"
+            data = operator.get(circuit).json()
+            template = data["questions"][0]
+            question = {**template, "task": "A unique prompt exercise from operations.", "published": False}
+            endpoint = circuit + "/questions/qa-operator-question"
+            self.assertEqual(operator.put(endpoint, json=question).status_code, 200)
+            self.assertNotIn("qa-operator-question", {row["id"] for row in published_questions(template["difficulty"])})
+            self.assertEqual(operator.put(endpoint, json={**question, "published": True}).status_code, 200)
+            self.assertIn("qa-operator-question", {row["id"] for row in published_questions(template["difficulty"])})
+            for built_in in data["questions"]:
+                if (built_in["difficulty"], built_in["skill"]) == (template["difficulty"], template["skill"]):
+                    result = operator.put(circuit + "/questions/" + built_in["id"], json={**built_in, "published": False})
+                    self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(operator.put(endpoint, json=question).status_code, 422)
+            host = {"name": "Practice Candidate", "car": "rally", "difficulty": template["difficulty"]}
+            created = candidate.post("/v1/races", json=host)
+            self.assertEqual(created.status_code, 201)
+            self.assertEqual(operator.put(circuit, json={"enabled": False}).status_code, 200)
+            self.assertEqual(candidate.post("/v1/races", json=host).status_code, 409)
+            self.assertEqual(candidate.get("/v1/races/tutorial").status_code, 200)
+            code = created.json()["room"]["code"]
+            path = "/v1/races/" + code
+            self.assertEqual(candidate.post(path + "/join", json={"name": "Second Driver", "car": "wedge"}).status_code, 200)
+            started = candidate.post(path + "/start", headers={"X-Race-Token": created.json()["token"]})
+            self.assertEqual(started.status_code, 200, started.text)
+            self.assertEqual(operator.put(endpoint, json={**question, "task": "Updated for the next race.",
+                                                          "published": True}).status_code, 200)
+            with store.db() as connection:
+                active = json.loads(connection.execute(store.sql("SELECT data FROM race_rooms WHERE code = ?"), (code,)).fetchone()[0])
+            self.assertIn(question["task"], {row["task"] for row in active["questions"]})
+            self.assertEqual(operator.put(circuit, json={"enabled": True}).status_code, 200)
+            self.assertEqual(candidate.post("/v1/races", json=host).status_code, 201)
 
     def test_team_admin_can_renew_cancel_and_revoke_only_own_evaluators(self):
         owner, outsider = self.admin("team-one"), self.admin("team-two")
