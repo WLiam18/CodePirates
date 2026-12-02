@@ -117,6 +117,30 @@ def initialize():
         connection.execute("CREATE TABLE IF NOT EXISTS account_profiles (user_id TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS account_sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires BIGINT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS team_invitations (token TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, email TEXT NOT NULL, expires BIGINT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS staff_grants (
+                user_id TEXT PRIMARY KEY REFERENCES users(id),
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                role TEXT NOT NULL CHECK (role IN ('admin', 'evaluator'))
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS staff_grants_workspace ON staff_grants (workspace_id, role)")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS staff_invitations (
+                token TEXT PRIMARY KEY,
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                email TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin', 'evaluator')),
+                issuer_id TEXT REFERENCES users(id),
+                expires BIGINT NOT NULL,
+                claimed INTEGER NOT NULL DEFAULT 0,
+                CHECK ((role = 'admin' AND issuer_id IS NULL) OR (role = 'evaluator' AND issuer_id IS NOT NULL))
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS staff_invitations_workspace_email ON staff_invitations (workspace_id, email)")
+        if DATABASE_URL:
+            connection.execute("ALTER TABLE staff_grants ENABLE ROW LEVEL SECURITY")
+            connection.execute("ALTER TABLE staff_invitations ENABLE ROW LEVEL SECURITY")
         connection.execute("CREATE TABLE IF NOT EXISTS request_limits (id TEXT PRIMARY KEY, until BIGINT NOT NULL, hits INTEGER NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspace_challenges (workspace_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (workspace_id, id))")
         connection.execute("CREATE TABLE IF NOT EXISTS drives (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, opens BIGINT NOT NULL, closes BIGINT NOT NULL, challenges TEXT NOT NULL)")
@@ -149,7 +173,7 @@ def import_legacy_sqlite(destination):
     # Copy the old rows and the import marker in one destination transaction.
     tables = (
         "challenges", "sessions", "race_rooms", "workspaces", "demo_workspaces", "users",
-        "account_profiles", "account_sessions", "team_invitations", "request_limits",
+        "account_profiles", "account_sessions", "team_invitations", "staff_grants", "staff_invitations", "request_limits",
         "workspace_challenges", "drives", "individual_assessments", "drive_invites",
         "session_workspaces", "candidate_attempts", "google_identities", "google_flows",
         "password_resets", "email_outbox",

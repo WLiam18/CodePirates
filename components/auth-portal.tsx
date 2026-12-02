@@ -75,11 +75,24 @@ export function AuthPortal({
     if (variant === "join" && params.has("code"))
       setInviteCode(params.get("code")!.slice(0, 40));
     const google = new URLSearchParams(window.location.search).get("google");
-    if (variant === "sign-up") {
+    if (variant !== "join") {
       const invite =
         params.get("invite") ??
         (google ? sessionStorage.getItem("proofloop-google-invite") : null);
-      if (invite) setInvitation(invite.slice(0, 100));
+      if (invite) {
+        const token = invite.slice(0, 100);
+        setInvitation(token);
+        if (!params.has("invite")) {
+          history.replaceState(
+            null,
+            "",
+            location.pathname +
+              location.search +
+              "#invite=" +
+              encodeURIComponent(token),
+          );
+        }
+      }
       sessionStorage.removeItem("proofloop-google-invite");
     }
     if (google)
@@ -97,11 +110,8 @@ export function AuthPortal({
     try {
       if (invitation)
         sessionStorage.setItem("proofloop-google-invite", invitation);
-      const workspace =
-        document.querySelector<HTMLInputElement>("#account-workspace")?.value;
       await startGoogle(signup ? "sign-up" : "sign-in", {
         invitation,
-        workspace,
         next: destination(),
       });
     } catch (failure) {
@@ -123,11 +133,10 @@ export function AuthPortal({
           data: {
             email: fields.get("email"),
             password: fields.get("password"),
+            invitation,
             ...(signup
               ? {
                   name: fields.get("name"),
-                  workspace: fields.get("workspace") || "",
-                  invitation,
                 }
               : {}),
           },
@@ -216,20 +225,22 @@ export function AuthPortal({
           <h1>
             {join
               ? "Candidate check-in"
-              : signup
-                ? invitation
-                  ? "Join your hiring team"
-                  : "Create your workspace"
-                : "Welcome back"}
+              : invitation
+                ? signup
+                  ? "Accept your staff invitation"
+                  : "Sign in to accept your invitation"
+                : signup
+                  ? "Create your candidate account"
+                  : "Welcome back"}
           </h1>
           <p>
             {join
               ? "Use the unique code from your assessment invitation."
-              : signup
-                ? invitation
-                  ? "Create your evaluator account using the email on your invitation."
-                  : "Set up your hiring team’s assessment workspace."
-                : "Sign in to run, review, or take an assessment."}
+              : invitation
+                ? "Use the email address on your hiring workspace invitation."
+                : signup
+                  ? "Practice AI-assisted assessments and keep your attempts in one place."
+                  : "Sign in to run, review, or take an assessment."}
           </p>
           {join ? (
             <>
@@ -326,19 +337,7 @@ export function AuthPortal({
                     />
                   </>
                 )}
-                {signup && !invitation && (
-                  <>
-                    <label htmlFor="account-workspace">Workspace name</label>
-                    <input
-                      id="account-workspace"
-                      name="workspace"
-                      autoComplete="organization"
-                      maxLength={100}
-                      required
-                    />
-                  </>
-                )}
-                <label htmlFor="account-email">Work email</label>
+                <label htmlFor="account-email">Email address</label>
                 <input
                   id="account-email"
                   name="email"
@@ -371,7 +370,7 @@ export function AuthPortal({
                     : signup
                       ? invitation
                         ? "Accept invitation"
-                        : "Create workspace"
+                        : "Create candidate account"
                       : "Sign in"}
                   <ArrowRight size={17} />
                 </button>
@@ -400,7 +399,7 @@ export function AuthPortal({
                   Forgot your password?
                 </Link>
               )}
-              {!signup && (
+              {!signup && !invitation && (
                 <section
                   className="portal-demo"
                   aria-labelledby="demo-access-title"
@@ -433,10 +432,17 @@ export function AuthPortal({
                     (signup ? "/sign-in" : "/sign-up") +
                     (returnTo === "/workspace"
                       ? ""
-                      : "?" + new URLSearchParams({ next: returnTo }))
+                      : "?" + new URLSearchParams({ next: returnTo })) +
+                    (invitation
+                      ? "#invite=" + encodeURIComponent(invitation)
+                      : "")
                   }
                 >
-                  {signup ? "Sign in" : "Create a workspace"}
+                  {signup
+                    ? "Sign in"
+                    : invitation
+                      ? "Accept with a new account"
+                      : "Create a candidate account"}
                 </Link>
               </p>
               <Link className="portal-candidate-link" href="/join">
@@ -471,12 +477,16 @@ export function AuthPortal({
           <h2>
             {join
               ? "Your assessment starts here."
-              : "A clear view of every assessment."}
+              : signup && !invitation
+                ? "Practice the way you work."
+                : "A clear view of every assessment."}
           </h2>
           <p>
             {join
               ? "Your hiring team sets the check-in window and the challenge is assigned before you start."
-              : "Give candidates secure access to an assessment and review the prompts, tests, and repairs behind each score."}
+              : signup && !invitation
+                ? "Prompt the assistant, test the code, and see where your next prompt can do more."
+                : "Run or review an assessment and see the prompts, tests, and repairs behind each score."}
           </p>
         </div>
         <div className="portal-art-footer">

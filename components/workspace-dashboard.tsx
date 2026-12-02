@@ -125,7 +125,13 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
           <span>{user.workspace.slice(0, 1).toUpperCase()}</span>
           <div>
             <strong>{user.workspace}</strong>
-            <small>{user.demo ? "Demo workspace" : "Hiring workspace"}</small>
+            <small>
+              {user.demo
+                ? "Demo workspace"
+                : user.role === "candidate"
+                  ? "Candidate account"
+                  : "Hiring workspace"}
+            </small>
           </div>
         </div>
         <nav aria-label="Hiring workspace">

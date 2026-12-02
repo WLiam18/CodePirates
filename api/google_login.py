@@ -29,7 +29,6 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 class StartGoogle(BaseModel):
     mode: Literal["sign-in", "sign-up", "link"]
-    workspace: str = Field(default="", max_length=100)
     invitation: str = Field(default="", max_length=100)
     next: str = Field(default="", max_length=128)
 
@@ -63,8 +62,8 @@ def start(payload: StartGoogle, request: Request, response: Response):
     origin = notifications.app_origin()
     now = int(time.time())
     flow = {
-        "mode": payload.mode, "workspace": payload.workspace.strip(), "nonce": nonce, "verifier": verifier,
-        "invitation_hash": accounts.digest(payload.invitation) if payload.mode == "sign-up" and payload.invitation else None,
+        "mode": payload.mode, "nonce": nonce, "verifier": verifier,
+        "invitation_hash": accounts.digest(payload.invitation) if payload.mode != "link" and payload.invitation else None,
         "user_id": user_id,
         "next": return_path(payload.next),
     }
@@ -159,17 +158,16 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
                     return failure(request, flow, "already_linked")
                 user_id = link_user["id"]
             elif linked:
-                if flow["invitation_hash"]:
-                    return failure(request, flow, "existing_account")
                 user_id = linked[0]
+                if flow["invitation_hash"]:
+                    accounts.accept_staff_invitation(connection, user_id, email, flow["invitation_hash"])
             else:
                 exists = connection.execute(store.sql("SELECT 1 FROM users WHERE email = ?"), (email,)).fetchone()
                 if exists:
                     return failure(request, flow, "existing_account")
                 if flow["mode"] == "sign-in":
                     return failure(request, flow, "signup_required")
-                user = accounts.create_account(connection, email, name, flow["workspace"] or f"{name}’s workspace",
-                                               flow["invitation_hash"], "")
+                user = accounts.create_account(connection, email, name, flow["invitation_hash"], "")
                 user_id = user["id"]
             if not linked:
                 inserted = connection.execute(store.sql("""

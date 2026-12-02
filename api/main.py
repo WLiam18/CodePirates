@@ -355,7 +355,7 @@ def start_candidate_attempt(slug: str, request: Request):
 
 @app.get("/v1/candidate/attempts/{session_id}")
 def candidate_attempt(session_id: str, request: Request):
-    user = candidate_account(request)
+    user = accounts.require(request)
     record = store.get("sessions", session_id)
     if not record or record.get("account_id") != user["id"]:
         raise HTTPException(404, "Candidate session could not be found.")

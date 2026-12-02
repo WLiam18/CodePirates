@@ -14,6 +14,7 @@ from openpyxl import Workbook, load_workbook
 from api import accounts, store
 from api.catalog import TEMPLATES
 from api.main import app, initial
+from api.provision_admin import issue_admin_invitation
 
 
 def xlsx(rows):
@@ -42,7 +43,7 @@ class PlacementTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.owner = self.client()
         self.password = "integration-password-12"
-        response = self.signup(self.owner, "owner@example.test")
+        response = self.register_admin(self.owner, "owner@example.test")
         self.assertEqual(response.status_code, 201, response.text)
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         self.workspace_id = response.json()["workspace_id"]
@@ -56,6 +57,10 @@ class PlacementTests(unittest.TestCase):
     def signup(self, client, email, **fields):
         return client.post("/v1/account/signup", json={"email": email, "name": "ProofLoop Test", "password": self.password,
                                                        "workspace": "Hiring Lab", **fields})
+
+    def register_admin(self, client, email):
+        token, _, _ = issue_admin_invitation(email, workspace="Hiring Lab")
+        return self.signup(client, email, invitation=token)
 
     def make_drive(self):
         now = int(time.time())
@@ -106,7 +111,7 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(candidate.get("/v1/sessions/" + session["id"], headers={"X-Session-Key": records[0]["access"]}).status_code, 200)
 
         other = self.client()
-        self.assertEqual(self.signup(other, "other@example.test").status_code, 201)
+        self.assertEqual(self.register_admin(other, "other@example.test").status_code, 201)
         self.assertEqual(other.get("/v1/drives/" + drive_id).status_code, 404)
         self.assertEqual(other.get("/v1/evaluation/" + session["id"]).status_code, 404)
         self.assertEqual(other.get("/v1/evaluation").json(), [])
@@ -158,6 +163,7 @@ class PlacementTests(unittest.TestCase):
     def test_profile_avatar_survives_sign_in_and_stays_account_scoped(self):
         endpoint = "/v1/account/avatar"
         self.assertIsNone(self.owner.get("/v1/account").json()["avatar"])
+
         self.assertEqual(self.client().put(endpoint, json={"avatar": "beanie"}).status_code, 401)
         self.assertEqual(self.owner.put(endpoint, json={"avatar": "https://other.example/avatar"}).status_code, 422)
         chosen = self.owner.put(endpoint, json={"avatar": "beanie"})
@@ -176,6 +182,40 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(restored.json()["avatar"], "beanie")
         self.assertIsNone(self.owner.put(endpoint, json={"avatar": None}).json()["avatar"])
         self.assertIsNone(self.owner.get("/v1/account").json()["avatar"])
+
+    def test_public_signup_cannot_grant_staff_and_existing_candidate_can_accept(self):
+        email = "candidate@example.test"
+        candidate = self.client()
+        account = self.signup(candidate, email, role="admin").json()
+        self.assertEqual(account["role"], "candidate")
+        with store.db() as connection:
+            connection.execute(store.sql("UPDATE users SET role = 'admin' WHERE id = ?"), (account["id"],))
+        self.assertEqual(candidate.get("/v1/account").json()["role"], "candidate")
+        self.assertEqual(candidate.get("/v1/admin/challenges").status_code, 403)
+        self.assertEqual(candidate.post("/v1/team/invitations", json={"email": "staff@example.test"}).status_code, 403)
+        personal = candidate.post("/v1/candidate/challenges/retry-scheduler").json()["session"]["id"]
+
+        invited = self.owner.post("/v1/team/invitations", json={"email": email})
+        self.assertEqual(invited.status_code, 201)
+        invitation = invited.json()["token"]
+        payload = {"email": email, "password": self.password, "invitation": invitation}
+        accepted = self.client()
+        outcome = accepted.post("/v1/account/login", json=payload)
+        self.assertEqual(outcome.status_code, 200, outcome.text)
+        self.assertEqual((outcome.json()["id"], outcome.json()["role"], outcome.json()["workspace_id"]),
+                         (account["id"], "evaluator", self.workspace_id))
+        self.assertEqual(candidate.get("/v1/account").status_code, 401)
+        self.assertEqual(accepted.get("/v1/candidate/attempts/" + personal).status_code, 200)
+        self.assertEqual(accepted.get("/v1/evaluation").json(), [])
+        self.assertEqual(accepted.post("/v1/team/invitations", json={"email": "staff@example.test"}).status_code, 403)
+        self.assertEqual(self.client().post("/v1/account/login", json=payload).status_code, 400)
+
+    def test_untrusted_inviter_cannot_leave_a_claimable_evaluator_link(self):
+        invite = self.owner.post("/v1/team/invitations", json={"email": "review@example.test"}).json()["token"]
+        owner_id = self.owner.get("/v1/account").json()["id"]
+        with store.db() as connection:
+            connection.execute(store.sql("DELETE FROM staff_grants WHERE user_id = ?"), (owner_id,))
+        self.assertEqual(self.signup(self.client(), "review@example.test", invitation=invite).status_code, 400)
 
     def test_demo_role_switch_shares_only_the_same_browser_workspace(self):
         fixture = initial(TEMPLATES[0], "Sample review", synthetic=True)

@@ -148,7 +148,7 @@ export default function LandingPage() {
               </p>
               <div className="home-hero-actions">
                 <Link className="studio-btn accent" href="/sign-up">
-                  Create a workspace{" "}
+                  Create a candidate account{" "}
                   <ArrowUpRight size={17} aria-hidden="true" />
                 </Link>
                 <Link className="studio-btn quiet" href="/assessments">
@@ -327,10 +327,12 @@ export default function LandingPage() {
             <div>
               <h2 id="final-heading">Run your first assessment</h2>
               <p>
-                Give candidates a real task and see how they work through it.
+                Sign in to your hiring workspace to assign challenges and review
+                results.
               </p>
-              <Link className="studio-btn accent" href="/sign-up">
-                Create a workspace <ArrowUpRight size={17} aria-hidden="true" />
+              <Link className="studio-btn accent" href="/workspace">
+                Open hiring workspace{" "}
+                <ArrowUpRight size={17} aria-hidden="true" />
               </Link>
             </div>
             <span

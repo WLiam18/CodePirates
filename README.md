@@ -24,7 +24,7 @@ npm run dev
 
 Set different random values for `ADMIN_ACCESS_KEY` and `EVALUATOR_ACCESS_KEY` in `.env`. Set `GROQ_API_KEY` there for a host-managed key, or enter a candidate key in **Provider settings**. Candidate keys stay in browser session storage and go to Groq via the assessment server. They are never written to assessment records. The Groq default is `openai/gpt-oss-120b`. Groq applies account-wide quotas and may return rate-limit errors during bursts.
 
-Open http://localhost:3000 to create an organization workspace or try a timed practice assessment. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. Open `/practice?mode=legacy` with the configured access keys to review them.
+Open http://localhost:3000 to create a candidate account or try a timed practice assessment. The seed command adds five labeled synthetic scorecards using actual sandbox results and illustrative prompt and usage receipts. Open `/practice?mode=legacy` with the configured access keys to review them.
 
 ### Demo sign-in
 
@@ -38,13 +38,27 @@ On **Sign in**, choose **Administrator**, **Evaluator**, or **Candidate** under 
 
 The public demo password is `ProofLoopDemo!2026` for all three. Each browser gets its own demo workspace, and **Switch demo role** keeps that workspace when you sign in as another demo user. Complete an attempt as the candidate, then switch to evaluator to review it. Seeded sample scorecards are copied into new demo workspaces when available.
 
+### Provision hiring staff
+
+Public password and Google registration creates candidate accounts for personal practice. Staff access requires a one-time invitation for the recipient's email address.
+
+From a trusted deployment shell with `DATABASE_URL` and `PROOFLOOP_APP_ORIGIN` set, issue an administrator invitation for a verified recipient.
+
+```sh
+python -m api.provision_admin administrator@example.com --workspace "Engineering Hiring"
+```
+
+Share the generated link privately with that recipient. It expires after 24 hours. Use `--workspace-id <id>` to provision an administrator for an existing workspace and retain its assessments and drives. Legacy self-assigned staff roles are treated as candidate access until a staff invitation is accepted.
+
+Approved administrators use **Team access** to invite evaluators for their workspace. An existing candidate signs in from the invitation to add evaluator access to the same account. The candidate's existing attempts stay with their original workspace.
+
 ### Individual assessments and placement drives
 
 Open **Assessments** to choose a published challenge and invite one candidate. Links and QR codes are valid immediately for seven days. The timer starts on check-in and the same link resumes the existing attempt. Results stay with the inviting workspace.
 
 Use **Placement drives** when hiring teams want to run a scheduled batch:
 
-1. Create a workspace as an administrator. Use **Team access** to generate one-time evaluator invitations. Evaluators can review and export scorecards for their workspace.
+1. Sign in to a provisioned administrator account. Use **Team access** to generate one-time evaluator invitations. Evaluators can review and export scorecards for their workspace.
 2. Open **Placement drives** and create a drive. Upload an Excel workbook with `Name` and `Email` headers in its first row. `Department` and `Candidate ID` are optional. The workspace provides a downloadable template.
 3. Select a published challenge pool and schedule the check-in window. The server freezes the challenge versions and assigns one randomly shuffled challenge to each candidate, balanced across the pool.
 4. Export the invitation spreadsheet or open an individual invite to download its QR code. Share each candidate's code or link privately. Candidates can start or resume only inside the scheduled window, and every attempt ends by closing time.
@@ -107,7 +121,7 @@ their own Groq credential in Provider settings.
 ## Google sign-in and email
 
 - Configure a Google **Web application** OAuth client. Its redirect URI is the canonical ProofLoop origin followed by `/api/auth/callback/google`. For local development, register `http://localhost:3000/api/auth/callback/google` separately and set `PROOFLOOP_APP_ORIGIN=http://localhost:3000`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `PROOFLOOP_APP_ORIGIN` as server environment variables.
-- Google signup creates a workspace or claims the evaluator invitation for the Google account's verified email. Existing password users sign in first and use **Profile → Connect Google**. Both methods then use the same ProofLoop account and workspace role.
+- Google sign-up creates a candidate account or accepts a staff invitation for the Google account's verified email. Existing password users sign in first and use **Profile → Connect Google**. Both methods then use the same ProofLoop account and workspace role.
 - Set `RESEND_API_KEY` and `RESEND_FROM`. For testing, use `ProofLoop <onboarding@resend.dev>` and set `RESEND_TEST_RECIPIENT` to the Resend account email. ProofLoop only queues messages addressed to that inbox in test mode. To deliver to candidates and evaluators, verify a domain with Resend and set `RESEND_FROM` to an address on it. The Free plan has a shared daily sending cap of 100 emails.
 - Welcome, password reset, evaluator invitation, and individual assessment invitation emails are queued immediately. Placement drive QR emails become due 15 minutes before check-in opens, or immediately for short-notice drives. Candidates receive a receipt on submission. Evaluators and administrators receive a summary after a placement drive closes or an individual assessment finishes. Demo workspaces use manual share links. Email times default to India Standard Time and can be set through `PROOFLOOP_EMAIL_TIMEZONE`.
 - The API drains its outbox while running. On Supabase, configure the matching `PROOFLOOP_CRON_SECRET` and canonical origin in Vault, then run [the notification scheduler SQL](scripts/supabase-notifications.sql). It wakes the API on a minute boundary when a job is due. Rows with provider errors stay in `email_outbox` with a retry or failure status. Keep the outbox in the private `proofloop` schema.

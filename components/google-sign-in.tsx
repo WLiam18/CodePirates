@@ -7,10 +7,10 @@ export const googleMessages: Record<string, string> = {
   unverified:
     "Google couldn’t verify this sign-in. Try again with a verified Google account.",
   existing_account:
-    "This email already has a ProofLoop account. Sign in first and connect Google in Profile.",
+    "This email already has an account. Sign in with your existing password. You can connect Google from Profile.",
   signup_required: "Create a ProofLoop account with Google first.",
   bad_invite:
-    "Use the Google account with the email address on your invitation.",
+    "Use the Google account with the invited email address. Ask your team for a new link if the invitation has expired.",
   already_linked:
     "This Google account is already connected to a ProofLoop account.",
   link_mismatch:
@@ -19,7 +19,7 @@ export const googleMessages: Record<string, string> = {
 
 export async function startGoogle(
   mode: "sign-in" | "sign-up" | "link",
-  options?: { invitation?: string; workspace?: string; next?: string },
+  options?: { invitation?: string; next?: string },
 ) {
   const result = await requestWhenReady<{ url: string }>(
     "/account/google/start",

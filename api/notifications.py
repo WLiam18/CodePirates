@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 import qrcode
 
-from . import store
+from . import staff, store
 
 RESEND_URL = "https://api.resend.com/emails"
 logger = logging.getLogger(__name__)
@@ -64,9 +64,10 @@ def schedule_invitation(connection, code, candidate, drive_name, opens, closes, 
 
 def schedule_summary(connection, workspace_id, drive_id, drive_name, due):
     data = {"drive_id": drive_id, "workspace_id": workspace_id, "assessment": drive_name}
-    for (email,) in connection.execute(store.sql(
-        "SELECT email FROM users WHERE workspace_id = ? AND role IN ('admin', 'evaluator')"
-    ), (workspace_id,)):
+    for (email,) in connection.execute(store.sql("""
+        SELECT u.email FROM users u JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
+        WHERE u.workspace_id = ?
+    """), (workspace_id,)):
         enqueue(connection, "evaluator_summary", drive_id, email, data, due=due)
 
 
@@ -192,7 +193,8 @@ def render(kind, data):
 def summary_payload(job, data):
     with store.db() as connection:
         member = connection.execute(store.sql("""
-            SELECT 1 FROM users WHERE workspace_id = ? AND email = ? AND role IN ('admin', 'evaluator')
+            SELECT 1 FROM users u JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
+            WHERE u.workspace_id = ? AND u.email = ?
         """), (data["workspace_id"], job["recipient"])).fetchone()
         if not member:
             return None
@@ -266,9 +268,12 @@ def drain(limit=24):
                     token_hash = hashlib.sha256(data["token"].encode()).hexdigest()
                     now = int(time.time())
                     with store.db() as connection:
-                        query = ("SELECT 1 FROM team_invitations WHERE token = ? AND claimed = 0 AND expires > ?"
-                                 if job["kind"] == "team_invite" else "SELECT 1 FROM password_resets WHERE token = ? AND expires > ?")
-                        available = connection.execute(store.sql(query), (token_hash, now)).fetchone()
+                        if job["kind"] == "team_invite":
+                            available = staff.pending(connection, token_hash, job["recipient"], now)
+                        else:
+                            available = connection.execute(store.sql(
+                                "SELECT 1 FROM password_resets WHERE token = ? AND expires > ?"
+                            ), (token_hash, now)).fetchone()
                     if not available:
                         settle(job, "skipped")
                         continue

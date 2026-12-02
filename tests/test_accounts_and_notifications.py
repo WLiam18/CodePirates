@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from api import accounts, google_login, notifications, store
 from api.main import app, initial
 from api.catalog import TEMPLATES
+from api.provision_admin import issue_admin_invitation
 from test_placement import iso, xlsx
 
 
@@ -45,12 +46,16 @@ class IdentityAndMailTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
-    def signup(self, client, email):
+    def signup(self, client, email, invitation=""):
         result = client.post("/v1/account/signup", json={
-            "email": email, "password": self.password, "name": "Sample Owner", "workspace": "Hiring Lab",
+            "email": email, "password": self.password, "name": "Sample Owner", "invitation": invitation,
         })
         self.assertEqual(result.status_code, 201, result.text)
         return result.json()
+
+    def register_admin(self, client, email):
+        token, _, _ = issue_admin_invitation(email, workspace="Hiring Lab")
+        return self.signup(client, email, token)
 
     def callback(self, client, mode, subject, email, invitation="", next_path=""):
         start = client.post("/v1/account/google/start", json={
@@ -81,7 +86,7 @@ class IdentityAndMailTests(unittest.TestCase):
 
     def test_google_signup_login_invite_and_safe_linking(self):
         owner = self.client()
-        account = self.signup(owner, self.owner_email)
+        account = self.register_admin(owner, self.owner_email)
         unfamiliar = self.client()
         self.assertIn("existing_account", self.callback(unfamiliar, "sign-in", "owner-subject", self.owner_email).headers["location"])
         self.assertEqual(unfamiliar.get("/v1/account").status_code, 401)
@@ -110,6 +115,25 @@ class IdentityAndMailTests(unittest.TestCase):
         self.assertEqual(reviewer.post("/v1/account/login", json={"email": details["email"], "password": self.password}).status_code, 401)
         self.assertEqual(sorted(row[0] for row in self.jobs()), ["team_invite", "welcome", "welcome"])
 
+    def test_google_signup_is_candidate_until_operator_invitation(self):
+        account = self.client()
+        response = self.callback(account, "sign-up", "candidate-subject", self.owner_email)
+        self.assertEqual(response.headers["location"], "/workspace")
+        user = account.get("/v1/account").json()
+        self.assertEqual(user["role"], "candidate")
+        self.assertEqual(account.get("/v1/admin/challenges").status_code, 403)
+
+        token, workspace_id, _ = issue_admin_invitation(self.owner_email, workspace="Approved Hiring Lab")
+        wrong = self.client()
+        self.assertIn("bad_invite", self.callback(wrong, "sign-up", "wrong-subject", "wrong@example.test", token).headers["location"])
+        approved = self.client()
+        self.assertEqual(self.callback(approved, "sign-in", "candidate-subject", self.owner_email, token).headers["location"], "/workspace")
+        profile = approved.get("/v1/account").json()
+        self.assertEqual((profile["id"], profile["role"], profile["workspace_id"]), (user["id"], "admin", workspace_id))
+        self.assertEqual(account.get("/v1/account").status_code, 401)
+        self.assertEqual(approved.get("/v1/admin/challenges").status_code, 200)
+        self.assertIn("bad_invite", self.callback(approved, "sign-in", "candidate-subject", self.owner_email, token).headers["location"])
+
     def test_google_rejects_unbound_callback(self):
         client = self.client()
         start = client.post("/v1/account/google/start", json={"mode": "sign-up"}).json()
@@ -135,7 +159,7 @@ class IdentityAndMailTests(unittest.TestCase):
 
     def test_drive_queues_qr_near_check_in_and_deduplicates_receipts(self):
         owner = self.client()
-        self.signup(owner, self.owner_email)
+        self.register_admin(owner, self.owner_email)
         now = int(time.time())
         opens, closes = now + 3600, now + 7200
         drive = owner.post("/v1/drives", data={"name": "Engineering & QA", "opens": iso(opens),
@@ -177,3 +201,25 @@ class IdentityAndMailTests(unittest.TestCase):
             self.assertEqual(json.loads(delivered[0].content)["to"], [self.owner_email])
             self.assertEqual(len(delivered[0].headers["idempotency-key"]), len("proofloop/") + 64)
             self.assertEqual(self.jobs()[0][4], "sent")
+
+    def test_evaluator_invitation_delivery_requires_active_issuer(self):
+        owner = self.client()
+        account = self.register_admin(owner, self.owner_email)
+        active = "active@example.test"
+        revoked = "revoked@example.test"
+        delivered = []
+        live_client = httpx.Client
+        transport = httpx.MockTransport(lambda req: delivered.append(json.loads(req.content)) or
+                                        httpx.Response(200, json={"id": "synthetic-delivery"}))
+        with patch.object(notifications.httpx, "Client", side_effect=lambda **kwargs: live_client(transport=transport, **kwargs)):
+            self.assertEqual(owner.post("/v1/team/invitations", json={"email": active}).status_code, 201)
+            notifications.drain()
+            self.assertEqual(owner.post("/v1/team/invitations", json={"email": revoked}).status_code, 201)
+            with store.db() as connection:
+                connection.execute(store.sql("DELETE FROM staff_grants WHERE user_id = ?"), (account["id"],))
+            notifications.drain()
+        invite = next(message for message in delivered if message["to"] == [active])
+        self.assertIn("/sign-up#invite=", invite["text"])
+        self.assertFalse(any(message["to"] == [revoked] for message in delivered))
+        self.assertEqual({row[1]: row[4] for row in self.jobs() if row[0] == "team_invite"},
+                         {active: "sent", revoked: "skipped"})

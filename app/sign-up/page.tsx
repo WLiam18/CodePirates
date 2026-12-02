@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { AuthPortal } from "../../components/auth-portal";
 import { accountDestination } from "../../lib/workspace-routes";
 
-export const metadata: Metadata = { title: "Create a workspace · ProofLoop" };
+export const metadata: Metadata = { title: "Create an account · ProofLoop" };
 
 export const dynamic = "force-dynamic";
 
