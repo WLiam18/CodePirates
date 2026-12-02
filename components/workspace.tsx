@@ -36,20 +36,29 @@ import {
   time,
 } from "./types";
 import { ErrorBox, Modal, Pill, ScoreTiles, TokenCard } from "./ui";
+import { DoodleLoading } from "./doodle-loading";
 
 loader.config({ paths: { vs: "/monaco/vs" } });
 const Editor = dynamic(
   () => import("@monaco-editor/react").then((m) => m.Editor),
   {
     ssr: false,
-    loading: () => <div className="editor-loading">Loading editor…</div>,
+    loading: () => (
+      <div className="editor-loading">
+        <DoodleLoading label="Loading editor…" />
+      </div>
+    ),
   },
 );
 const DiffEditor = dynamic(
   () => import("@monaco-editor/react").then((m) => m.DiffEditor),
   {
     ssr: false,
-    loading: () => <div className="editor-loading">Loading changes…</div>,
+    loading: () => (
+      <div className="editor-loading">
+        <DoodleLoading label="Loading changes…" />
+      </div>
+    ),
   },
 );
 
@@ -516,6 +525,7 @@ export function Workspace({
             <small>{saved}</small>
           </div>
           <Editor
+            loading={<DoodleLoading label="Loading editor…" />}
             height="350px"
             theme="proofloop"
             beforeMount={defineEditorTheme}
@@ -564,10 +574,9 @@ export function Workspace({
             className="results"
             aria-live="polite"
           >
-            {busy && (
+            {busy && busy !== "Generating proposal…" && (
               <div className="running">
-                <span className="spinner" />
-                {busy}
+                <DoodleLoading label={busy} />
               </div>
             )}
             {latest ? (
@@ -671,7 +680,7 @@ export function Workspace({
             {active ? (
               <div className="composer">
                 {busy === "Generating proposal…" && (
-                  <p className="composer-status" role="status">Generating proposal…</p>
+                  <DoodleLoading label="Generating proposal…" />
                 )}
                 {promptError && (
                   <p className="composer-status composer-error" role="alert">
@@ -745,6 +754,7 @@ export function Workspace({
         >
           <p>{proposal.message}</p>
           <DiffEditor
+            loading={<DoodleLoading label="Loading changes…" />}
             height="350px"
             theme="proofloop"
             beforeMount={defineEditorTheme}
@@ -790,6 +800,7 @@ export function Workspace({
             {time(snapshot.at)} / Saved revision compared with the current file
           </p>
           <DiffEditor
+            loading={<DoodleLoading label="Loading changes…" />}
             height="350px"
             theme="proofloop"
             beforeMount={defineEditorTheme}

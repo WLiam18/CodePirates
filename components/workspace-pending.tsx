@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Logo } from "./identity";
+import { DoodleLoading } from "./doodle-loading";
 
 export function WorkspacePending() {
   const router = useRouter();
@@ -22,7 +23,7 @@ export function WorkspacePending() {
     <main className="studio-width dash-loading">
       <Logo />
       <h1>{waiting ? "Opening your workspace…" : "Workspace unavailable"}</h1>
-      <p role="status">The server may still be starting.</p>
+      {waiting && <DoodleLoading label="The server may still be starting." />}
       <button
         className="studio-btn quiet"
         type="button"

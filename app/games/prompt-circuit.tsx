@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { DoodleLoading } from "../../components/doodle-loading";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -76,7 +77,7 @@ function RecentRaces() {
       </summary>
       <div className="pc-history-content">
         <p>Results and prompt feedback for races played in this browser.</p>
-        {busy && <p role="status">Loading race history…</p>}
+        {busy && <DoodleLoading label="Loading race history…" />}
         {error && (
           <p role="alert">
             {error}{" "}
@@ -236,6 +237,9 @@ function Entry({
               Race a friend <ArrowRight size={17} />
             </a>
           </div>
+          {tutorialPending && (
+            <DoodleLoading label="Setting up your practice lap…" />
+          )}
           {tutorialError && (
             <p className="pc-error" role="alert">
               {tutorialError}
@@ -599,9 +603,11 @@ export function PromptCircuit() {
             />
           )
         ) : race.seat ? (
-          <div className="pc-loading" role="status">
-            <Radio size={20} />
-            <p>Reconnecting to room {race.seat.code}…</p>
+          <div className="pc-loading">
+            <DoodleLoading
+              label={`Reconnecting to room ${race.seat.code}…`}
+              centered
+            />
             <button
               type="button"
               className="pc-text-button"

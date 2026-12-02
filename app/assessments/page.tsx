@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "../../components/identity";
+import { DoodleLoading } from "../../components/doodle-loading";
 import { attemptPath } from "../../lib/workspace-routes";
 import {
   type Challenge,
@@ -131,11 +132,7 @@ export default function AssessmentLibrary() {
               Have an invite code? <ArrowUpRight size={14} />
             </Link>
           </header>
-          {loading && (
-            <p className="library-message" role="status">
-              Loading challenges…
-            </p>
-          )}
+          {loading && <DoodleLoading label="Loading challenges…" centered />}
           {loadError && (
             <p className="library-message" role="alert">
               {loadError}{" "}
@@ -213,8 +210,13 @@ export default function AssessmentLibrary() {
                       disabled={starting || !name.trim()}
                       type="submit"
                     >
-                      {starting ? "Opening…" : "Start timed assessment"}{" "}
-                      <ArrowRight size={16} />
+                      {starting ? (
+                        <DoodleLoading label="Opening assessment…" />
+                      ) : (
+                        <>
+                          Start timed assessment <ArrowRight size={16} />
+                        </>
+                      )}
                     </button>
                     <button
                       className="library-cancel"

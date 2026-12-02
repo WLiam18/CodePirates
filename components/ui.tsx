@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import { DoodleLoading } from "./doodle-loading";
 import {
   CheckCircle2,
   CircleAlert,
@@ -206,8 +207,8 @@ export function Home({
             {!loading && !failed && <span>{challenges.length} published</span>}
           </div>
           {loading ? (
-            <div className="register-loading" role="status">
-              Loading challenges…
+            <div className="register-loading">
+              <DoodleLoading label="Loading challenges…" />
             </div>
           ) : failed ? (
             <p className="empty">The challenge list is unavailable.</p>

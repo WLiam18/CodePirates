@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
+import { DoodleLoading } from "./doodle-loading";
 import { requestWhenReady } from "./types";
 import { ErrorBox } from "./ui";
 
@@ -114,6 +115,15 @@ export function PasswordRecovery({ reset = false }: { reset?: boolean }) {
               </>
             )}
             <ErrorBox error={error} />
+            {busy && (
+              <DoodleLoading
+                label={
+                  reset
+                    ? "Saving your new password…"
+                    : "Requesting a reset link…"
+                }
+              />
+            )}
             <button
               className="studio-btn accent portal-submit"
               disabled={busy || !ready || (reset && !token)}

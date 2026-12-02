@@ -17,6 +17,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { Logo } from "./identity";
+import { DoodleLoading } from "./doodle-loading";
 import { AccountAvatar, AccountProfile } from "./profile";
 import { ErrorBox } from "./ui";
 import {
@@ -35,7 +36,9 @@ import {
   type WorkspaceTab,
 } from "../lib/workspace-routes";
 
-const loading = () => <p role="status">Loading workspace section…</p>;
+const loading = () => (
+  <DoodleLoading label="Loading workspace section…" centered />
+);
 const Admin = dynamic(
   () => import("./management").then((module) => module.Admin),
   { loading },
@@ -240,7 +243,7 @@ function ChallengeAdmin() {
   ) : (
     <>
       <ErrorBox error={error} />
-      {!error && <p>Loading challenges…</p>}
+      {!error && <DoodleLoading label="Loading challenges…" />}
     </>
   );
 }
@@ -261,7 +264,7 @@ function WorkspaceScores({ driveId }: { driveId?: string }) {
   ) : (
     <>
       <ErrorBox error={error} />
-      {!error && <p>Loading scorecards…</p>}
+      {!error && <DoodleLoading label="Loading scorecards…" />}
     </>
   );
 }
@@ -353,7 +356,7 @@ function Team() {
               </table>
             </div>
           ) : (
-            !listError && <p className="drive-form-fields">Loading members…</p>
+            !listError && <DoodleLoading label="Loading members…" />
           )}
         </section>
         <section className="dash-card">

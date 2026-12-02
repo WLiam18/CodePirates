@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { DoodleLoading } from "./doodle-loading";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowDownToLine,
@@ -47,9 +48,7 @@ type Invite = Candidate & {
 type DriveDetail = Drive & { roster: Invite[] };
 type Roster = { count: number; sample: Candidate[] };
 type View =
-  | { kind: "list" }
-  | { kind: "create" }
-  | { kind: "drive"; id: string };
+  { kind: "list" } | { kind: "create" } | { kind: "drive"; id: string };
 
 const date = (seconds: number) =>
   new Intl.DateTimeFormat(undefined, {
@@ -147,7 +146,11 @@ export function AssessmentInvitations({
         </div>
         {!items ? (
           <div className="dash-empty">
-            <p>{error ? "Assessments unavailable." : "Loading assessments…"}</p>
+            {error ? (
+              <p>Assessments unavailable.</p>
+            ) : (
+              <DoodleLoading label="Loading assessments…" />
+            )}
           </div>
         ) : items.length ? (
           <div className="dash-table-wrap">
@@ -431,11 +434,11 @@ export function PlacementDrives({
         </div>
         {!drives ? (
           <div className="dash-empty">
-            <p>
-              {error
-                ? "Drive schedule unavailable."
-                : "Loading your drive schedule…"}
-            </p>
+            {error ? (
+              <p>Drive schedule unavailable.</p>
+            ) : (
+              <DoodleLoading label="Loading your drive schedule…" />
+            )}
             {error && (
               <button
                 className="studio-btn quiet"
@@ -802,7 +805,11 @@ function DriveOverview({
       </button>
       <ErrorBox error={error} />
       {!drive ? (
-        <p>{error ? "Drive details unavailable." : "Loading drive…"}</p>
+        error ? (
+          <p>Drive details unavailable.</p>
+        ) : (
+          <DoodleLoading label="Loading drive…" />
+        )
       ) : (
         <>
           <div className="dash-heading">

@@ -435,9 +435,6 @@ body:has(.pc-page) {
   align-content: center;
   color: var(--pc-muted);
 }
-.pc-loading p {
-  margin: 12px 0 4px;
-}
 
 .pc-arena-head {
   display: flex;

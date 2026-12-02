@@ -20,6 +20,7 @@ import {
   signInPath,
 } from "../../lib/workspace-routes";
 import { Logo } from "../../components/identity";
+import { DoodleLoading } from "../../components/doodle-loading";
 import {
   ChallengeCard,
   ErrorBox,
@@ -38,22 +39,27 @@ import {
   RequestError,
 } from "../../components/types";
 
-const loadingPanel = () => <p role="status">Opening…</p>;
 const Workspace = dynamic(
   () => import("../../components/workspace").then((mod) => mod.Workspace),
-  { loading: loadingPanel },
+  {
+    loading: () => <DoodleLoading label="Opening your assessment…" centered />,
+  },
 );
 const Admin = dynamic(
   () => import("../../components/management").then((mod) => mod.Admin),
-  { loading: loadingPanel },
+  {
+    loading: () => <DoodleLoading label="Opening challenge setup…" centered />,
+  },
 );
 const Evaluate = dynamic(
   () => import("../../components/management").then((mod) => mod.Evaluate),
-  { loading: loadingPanel },
+  { loading: () => <DoodleLoading label="Opening scorecards…" centered /> },
 );
 const RoleGate = dynamic(
   () => import("../../components/management").then((mod) => mod.RoleGate),
-  { loading: loadingPanel },
+  {
+    loading: () => <DoodleLoading label="Opening workspace access…" centered />,
+  },
 );
 
 const entries = [
@@ -381,12 +387,10 @@ export default function Page() {
               />
             ) : drive ? (
               <div className="page-heading">
-                <h1>
-                  {loading
-                    ? "Opening your assessment…"
-                    : "Assessment workspace"}
-                </h1>
-                {!loading && (
+                <h1>Assessment workspace</h1>
+                {loading ? (
+                  <DoodleLoading label="Opening your assessment…" />
+                ) : (
                   <Link
                     href={
                       accountSession
@@ -490,6 +494,9 @@ export default function Page() {
               tab or paste events are recorded for evaluator review.
             </p>
             <ErrorBox error={joinError} />
+            {joining && (
+              <DoodleLoading label="Getting your assessment ready…" />
+            )}
             <div className="modal-actions">
               <button
                 type="button"

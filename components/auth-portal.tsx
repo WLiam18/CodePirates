@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./identity";
+import { DoodleLoading } from "./doodle-loading";
 import { ErrorBox } from "./ui";
 import { GoogleButton, googleMessages, startGoogle } from "./google-sign-in";
 import { accountDestination, attemptPath } from "../lib/workspace-routes";
@@ -255,12 +256,14 @@ export function AuthPortal({
                     className="studio-btn accent portal-submit"
                     disabled={busy || !ready}
                   >
-                    {busy
-                      ? "Checking…"
-                      : checked
-                        ? "Check again"
-                        : "Check access"}
-                    <ArrowRight size={17} />
+                    {busy ? (
+                      <DoodleLoading label="Checking access…" />
+                    ) : (
+                      <>
+                        {checked ? "Check again" : "Check access"}
+                        <ArrowRight size={17} />
+                      </>
+                    )}
                   </button>
                 ) : null}
               </form>
@@ -289,12 +292,16 @@ export function AuthPortal({
                       disabled={busy}
                       onClick={() => void begin()}
                     >
-                      {busy
-                        ? "Opening…"
-                        : checked.started
-                          ? "Resume assessment"
-                          : "Start timed assessment"}
-                      <ArrowRight size={17} />
+                      {busy ? (
+                        <DoodleLoading label="Opening assessment…" />
+                      ) : (
+                        <>
+                          {checked.started
+                            ? "Resume assessment"
+                            : "Start timed assessment"}
+                          <ArrowRight size={17} />
+                        </>
+                      )}
                     </button>
                   )}
                 </div>
@@ -369,6 +376,15 @@ export function AuthPortal({
                   <ArrowRight size={17} />
                 </button>
               </form>
+              {(busy || googleBusy) && (
+                <DoodleLoading
+                  label={
+                    googleBusy
+                      ? "Opening Google sign-in…"
+                      : "Opening your workspace…"
+                  }
+                />
+              )}
               {googleAvailable && (
                 <div className="portal-google">
                   <GoogleButton

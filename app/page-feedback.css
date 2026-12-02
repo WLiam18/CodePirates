@@ -1,0 +1,176 @@
+.doodle-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.doodle-loading-centered {
+  flex-direction: column;
+  justify-content: center;
+  min-height: 122px;
+  padding: 12px;
+  text-align: center;
+}
+.studio-btn .doodle-loading {
+  min-height: 0;
+  color: inherit;
+  font: inherit;
+}
+.doodle-loading-track {
+  --bug-size: 24px;
+  --bug-step: 12px;
+  position: relative;
+  flex: none;
+  width: calc(var(--bug-size) + var(--bug-step));
+  height: calc(var(--bug-size) + 6px);
+}
+.doodle-loading-centered .doodle-loading-track {
+  --bug-size: 43px;
+  --bug-step: 22px;
+}
+.doodle-loading-track::after {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  left: 2px;
+  border-bottom: 2px dotted var(--line-strong);
+  content: "";
+}
+.doodle-loading-bug {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--bug-size);
+  aspect-ratio: 276 / 224;
+  background: center / contain no-repeat url("/doodles/bug.webp");
+  transform: translateX(calc(var(--bug-step) / 2)) rotate(-7deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .doodle-loading-bug {
+    animation: doodle-scuttle 1.75s 150ms ease-in-out infinite;
+  }
+}
+@keyframes doodle-scuttle {
+  0%,
+  100% {
+    transform: translateX(calc(var(--bug-step) / 2)) rotate(-7deg);
+  }
+  25% {
+    transform: translate(var(--bug-step), -2px) rotate(8deg);
+  }
+  45% {
+    transform: translateX(var(--bug-step)) rotate(4deg);
+  }
+  75% {
+    transform: translate(0, -2px) rotate(-12deg);
+  }
+}
+
+.missing-page {
+  min-height: 100svh;
+}
+.missing-header {
+  display: flex;
+  align-items: center;
+  min-height: 75px;
+  border-bottom: 1px solid var(--rule);
+}
+.missing-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);
+  align-items: center;
+  gap: clamp(28px, 6vw, 86px);
+  min-height: min(610px, calc(100svh - 75px));
+  padding-block: clamp(36px, 7vw, 94px);
+}
+.missing-code {
+  margin: 0 0 12px;
+  color: var(--accent-deep);
+  font: 400 0.79rem/1.4 var(--font-mono);
+}
+.missing-copy h1 {
+  margin: 0;
+  font: 600 clamp(2.75rem, 6.1vw, 5.65rem) / 0.98 var(--font-display);
+  letter-spacing: -0.065em;
+  text-wrap: balance;
+}
+.missing-copy h1 + p {
+  max-width: 36ch;
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 2vw, 1.23rem);
+  line-height: 1.5;
+}
+.missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 25px;
+}
+.missing-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: clamp(240px, 29vw, 390px);
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 19px;
+  background:
+    radial-gradient(ellipse at 48% 44%, #fcfaf8 0%, transparent 65%),
+    linear-gradient(to right, #d7d2ee 1px, transparent 1px) 0 0 / 30px 30px,
+    linear-gradient(to bottom, #d7d2ee 1px, transparent 1px) 0 0 / 30px 30px,
+    var(--studio-lavender);
+}
+.missing-trail {
+  position: absolute;
+  z-index: -1;
+  inset: 16% 13% 18%;
+  transform: rotate(-16deg);
+  border: 2px dashed #9688c0;
+  border-right-color: transparent;
+  border-radius: 53% 47% 45% 55%;
+}
+.missing-digits {
+  display: grid;
+  grid-template-columns: 1fr 1.05fr 1fr;
+  align-items: center;
+  width: min(78%, 360px);
+  color: var(--studio-night);
+  text-align: center;
+  font: 600 clamp(4.7rem, 10.5vw, 9.6rem) / 0.9 var(--font-display);
+}
+.missing-digits > span:first-child {
+  transform: rotate(-9deg);
+}
+.missing-digits > span:last-child {
+  transform: rotate(9deg);
+}
+.missing-bug {
+  width: 100%;
+  height: auto;
+  transform: rotate(-21deg);
+  filter: drop-shadow(0 4px 0 #b5a5e356);
+}
+@media (max-width: 700px) {
+  .missing-header {
+    min-height: 61px;
+  }
+  .missing-main {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: auto;
+    padding-block: 24px 44px;
+  }
+  .missing-art {
+    grid-row: 1;
+    min-height: clamp(168px, 46vw, 270px);
+  }
+  .missing-digits {
+    width: min(74%, 290px);
+    font-size: clamp(4.3rem, 16vw, 7.15rem);
+  }
+}

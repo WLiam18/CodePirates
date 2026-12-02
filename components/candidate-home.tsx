@@ -13,6 +13,7 @@ import {
   type Session,
 } from "./types";
 import { ErrorBox, Modal, Pill } from "./ui";
+import { DoodleLoading } from "./doodle-loading";
 import { attemptPath } from "../lib/workspace-routes";
 
 type Attempt = Pick<
@@ -77,13 +78,18 @@ export function CandidateHome() {
         />
       </header>
       {!selected && <ErrorBox error={error} />}
+      {!selected && busy && <DoodleLoading label="Opening your assessment…" />}
       <section className="dash-card" aria-labelledby="available-heading">
         <div className="dash-card-title">
           <h2 id="available-heading">Available challenges</h2>
         </div>
         {!data ? (
           <div className="dash-empty">
-            <p>{error ? "Challenges unavailable." : "Loading challenges…"}</p>
+            {error ? (
+              <p>Challenges unavailable.</p>
+            ) : (
+              <DoodleLoading label="Loading challenges…" />
+            )}
           </div>
         ) : data.challenges.length ? (
           <div className="candidate-challenges">
@@ -201,6 +207,7 @@ export function CandidateHome() {
             workspace.
           </p>
           <ErrorBox error={error} />
+          {busy && <DoodleLoading label="Getting your assessment ready…" />}
           <div className="modal-actions">
             <button
               type="button"
