@@ -18,7 +18,7 @@ export const googleMessages: Record<string, string> = {
 };
 
 export async function startGoogle(
-  mode: "sign-in" | "sign-up" | "link",
+  mode: "sign-in" | "sign-up" | "link" | "operator",
   options?: { invitation?: string; next?: string },
 ) {
   const result = await requestWhenReady<{ url: string }>(

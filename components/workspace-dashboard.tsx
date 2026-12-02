@@ -12,6 +12,7 @@ import {
   CircleUserRound,
   CodeXml,
   Copy,
+  GraduationCap,
   LogOut,
   ListChecks,
   UsersRound,
@@ -60,11 +61,17 @@ const CandidateHome = dynamic(
   { loading },
 );
 
+const TrainingCohorts = dynamic(
+  () => import("./training-cohorts").then((module) => module.TrainingCohorts),
+  { loading },
+);
+
 const navigation = [
   { id: "assessments", label: "Assessments", icon: ListChecks },
   { id: "candidate", label: "My assessments", icon: CodeXml },
   { id: "challenges", label: "Challenges", icon: CodeXml },
   { id: "scorecards", label: "Scorecards", icon: ChartNoAxesColumn },
+  { id: "training", label: "Training cohorts", icon: GraduationCap },
   { id: "drives", label: "Placement drives", icon: CalendarDays },
   { id: "team", label: "Team access", icon: UsersRound },
   { id: "profile", label: "Profile", icon: CircleUserRound },
@@ -130,11 +137,11 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
                 ? "Demo workspace"
                 : user.role === "candidate"
                   ? "Candidate account"
-                  : "Hiring workspace"}
+                  : "Organization workspace"}
             </small>
           </div>
         </div>
-        <nav aria-label="Hiring workspace">
+        <nav aria-label="Organization workspace">
           {navigation
             .filter((item) => allowedTabs.includes(item.id))
             .map(({ id, icon: Icon, label }) => (
@@ -226,7 +233,19 @@ export function WorkspaceDashboard({ account }: { account: Account }) {
               <WorkspaceScores key={driveId || "all"} driveId={driveId} />
             </>
           )}
-          {administrator && tab === "team" && <Team />}
+          {tab === "training" && allowedTabs.includes("training") && (
+            <TrainingCohorts
+              administrator={administrator}
+              onReview={reviewCampaign}
+              emailMode={user.email_mode}
+            />
+          )}
+          {administrator && tab === "team" && (
+            <>
+              <Team />
+              <WorkspaceName account={user} onSave={setUser} />
+            </>
+          )}
           {tab === "profile" && (
             <AccountProfile account={user} onSave={setUser} />
           )}
@@ -275,10 +294,79 @@ function WorkspaceScores({ driveId }: { driveId?: string }) {
   );
 }
 
-type Member = Pick<Account, "name" | "email" | "role">;
+type Member = Pick<Account, "id" | "name" | "email" | "role"> & {
+  removable: boolean;
+};
+
+function WorkspaceName({
+  account,
+  onSave,
+}: {
+  account: Account;
+  onSave: (account: Account) => void;
+}) {
+  const [name, setName] = useState(account.workspace);
+  const [state, setState] = useState<"saving" | "saved">();
+  const [error, setError] = useState("");
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setState("saving");
+    setError("");
+    try {
+      const updated = await request<Account>("/team/workspace", {
+        method: "PUT",
+        data: { name },
+      });
+      setName(updated.workspace);
+      onSave(updated);
+      setState("saved");
+    } catch (failure) {
+      setError((failure as Error).message);
+      setState(undefined);
+    }
+  }
+
+  return (
+    <section className="dash-card ops-activity">
+      <div className="dash-card-title">
+        <h2>Workspace settings</h2>
+      </div>
+      <form className="drive-form-fields" onSubmit={save}>
+        <label>
+          Workspace name
+          <input
+            name="workspace-name"
+            value={name}
+            required
+            maxLength={100}
+            onChange={(event) => {
+              setName(event.target.value);
+              setState(undefined);
+            }}
+          />
+        </label>
+        <p>Workspace ID {account.workspace_id}</p>
+        <ErrorBox error={error} />
+        <button
+          className="studio-btn accent"
+          disabled={
+            state === "saving" ||
+            !name.trim() ||
+            name.trim() === account.workspace
+          }
+        >
+          {state === "saving" ? "Saving…" : "Save workspace name"}
+        </button>
+        {state === "saved" && <p role="status">Workspace name saved.</p>}
+      </form>
+    </section>
+  );
+}
 
 function Team() {
   const [members, setMembers] = useState<Member[]>();
+  const [pending, setPending] = useState<string[]>([]);
   const [listError, setListError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -286,15 +374,27 @@ function Team() {
   const [emailQueued, setEmailQueued] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  async function loadTeam() {
+    const [staff, pendingInvites] = await Promise.all([
+      request<Member[]>("/team"),
+      request<string[]>("/team/invitations"),
+    ]);
+    setMembers(staff);
+    setPending(pendingInvites);
+  }
+
   useEffect(() => {
-    request<Member[]>("/team")
-      .then(setMembers)
-      .catch((failure: Error) => setListError(failure.message));
+    loadTeam().catch((failure: Error) => setListError(failure.message));
   }, []);
 
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+    await sendInvitation(
+      String(new FormData(event.currentTarget).get("email")),
+    );
+  }
+
+  async function sendInvitation(email: string) {
     setBusy(true);
     setError("");
     setInvitation("");
@@ -305,15 +405,34 @@ function Team() {
         "/team/invitations",
         {
           method: "POST",
-          data: { email: fields.get("email") },
+          data: { email },
         },
       );
       setInvitation(
         location.origin + "/sign-up#invite=" + encodeURIComponent(result.token),
       );
       setEmailQueued(Boolean(result.email_queued));
+      await loadTeam();
     } catch (failure) {
       setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(path: string, label: string, email?: string) {
+    if (!window.confirm(label)) return;
+    setBusy(true);
+    setListError("");
+    setInvitation("");
+    try {
+      await request(
+        path,
+        email ? { method: "POST", data: { email } } : { method: "DELETE" },
+      );
+      await loadTeam();
+    } catch (failure) {
+      setListError((failure as Error).message);
     } finally {
       setBusy(false);
     }
@@ -342,6 +461,7 @@ function Team() {
                   <tr>
                     <th>Member</th>
                     <th>Role</th>
+                    <th aria-label="Manage access" />
                   </tr>
                 </thead>
                 <tbody>
@@ -356,6 +476,25 @@ function Team() {
                           ? "Administrator"
                           : "Evaluator"}
                       </td>
+                      <td>
+                        {member.removable && (
+                          <button
+                            className="table-link team-member-action"
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void remove(
+                                "/team/members/" + member.id,
+                                "Remove evaluator access for " +
+                                  member.name +
+                                  "?",
+                              )
+                            }
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -363,6 +502,50 @@ function Team() {
             </div>
           ) : (
             !listError && <DoodleLoading label="Loading members…" />
+          )}
+          {pending.length > 0 && (
+            <div className="ops-activity dash-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Pending invitations</th>
+                    <th aria-label="Manage invitations" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {pending.map((email) => (
+                    <tr key={email}>
+                      <td>{email}</td>
+                      <td className="team-member-action">
+                        <button
+                          className="table-link"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void sendInvitation(email)}
+                        >
+                          Resend
+                        </button>
+                        {"  "}
+                        <button
+                          className="table-link"
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void remove(
+                              "/team/invitations/cancel",
+                              "Cancel the invitation for " + email + "?",
+                              email,
+                            )
+                          }
+                        >
+                          Cancel
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
         <section className="dash-card">

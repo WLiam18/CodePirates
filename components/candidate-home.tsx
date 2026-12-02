@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Clock3, CodeXml, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -19,8 +20,22 @@ import { attemptPath } from "../lib/workspace-routes";
 type Attempt = Pick<
   Session,
   "id" | "challenge" | "stage" | "deadline" | "started" | "score"
->;
-type CandidateData = { challenges: Challenge[]; attempts: Attempt[] };
+> & { training_round?: string };
+type TrainingRound = {
+  code: string;
+  cohort: string;
+  name: string;
+  opens: number;
+  closes: number;
+  window: "scheduled" | "open" | "closed";
+  session_id: string | null;
+  status: string;
+};
+type CandidateData = {
+  challenges: Challenge[];
+  attempts: Attempt[];
+  training?: TrainingRound[];
+};
 type Opened = { access: string; session: Session };
 
 export function CandidateHome() {
@@ -79,6 +94,60 @@ export function CandidateHome() {
       </header>
       {!selected && <ErrorBox error={error} />}
       {!selected && busy && <DoodleLoading label="Opening your assessment…" />}
+      {!!data?.training?.length && (
+        <section
+          className="dash-card candidate-history"
+          aria-labelledby="training-heading"
+        >
+          <div className="dash-card-title">
+            <h2 id="training-heading">My training rounds</h2>
+          </div>
+          <ul className="training-round-list">
+            {data.training.map((round) => (
+              <li key={round.code}>
+                <strong>{round.name}</strong>
+                <p>
+                  {round.cohort} ·{" "}
+                  {round.status === "complete"
+                    ? "Submitted"
+                    : round.window === "closed"
+                      ? "Closed"
+                      : round.window === "open"
+                        ? "Open now"
+                        : "Opens " +
+                          new Date(round.opens * 1000).toLocaleString()}
+                </p>
+                <div className="training-links">
+                  {round.session_id ? (
+                    <button
+                      className="table-link"
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void open(
+                          "/candidate/attempts/" + round.session_id,
+                          "GET",
+                        )
+                      }
+                    >
+                      Open attempt <ArrowRight size={14} />
+                    </button>
+                  ) : (
+                    round.window !== "closed" && (
+                      <Link
+                        className="table-link"
+                        href={"/join#code=" + encodeURIComponent(round.code)}
+                      >
+                        Check in <ArrowRight size={14} />
+                      </Link>
+                    )
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="dash-card" aria-labelledby="available-heading">
         <div className="dash-card-title">
           <h2 id="available-heading">Available challenges</h2>
@@ -96,6 +165,7 @@ export function CandidateHome() {
             {data.challenges.map((challenge) => {
               const active = data.attempts.find(
                 (attempt) =>
+                  !attempt.training_round &&
                   attempt.challenge.id === challenge.id &&
                   (attempt.stage === "build" || attempt.stage === "debug"),
               );
@@ -159,7 +229,9 @@ export function CandidateHome() {
                 {data.attempts.map((attempt) => (
                   <tr key={attempt.id}>
                     <td>
-                      <strong>{attempt.challenge.title}</strong>
+                      <strong>
+                        {attempt.training_round || attempt.challenge.title}
+                      </strong>
                       <small>
                         {new Date(attempt.started * 1000).toLocaleDateString()}
                       </small>

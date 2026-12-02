@@ -1678,3 +1678,67 @@
   border-radius: var(--radius);
   background: var(--white);
 }
+
+.ops-shell {
+  min-height: 100dvh;
+  background: var(--studio-paper, #f7f7f2);
+}
+
+.ops-signin {
+  width: min(460px, calc(100% - 36px));
+  margin: clamp(38px, 12vh, 118px) auto;
+  display: grid;
+  gap: 16px;
+}
+
+.ops-signin h1 {
+  font-size: clamp(29px, 6vw, 42px);
+  letter-spacing: -.045em;
+}
+
+.ops-muted, .ops-signin > p {
+  color: var(--studio-muted);
+  font-size: 14px;
+}
+
+.ops-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+
+.ops-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.ops-metrics article { display: grid; gap: 7px; }
+.ops-metrics span { font-size: 13px; color: var(--studio-muted); }
+.ops-metrics strong { display: block; font-size: 30px; letter-spacing: -.035em; }
+.ops-activity { margin-top: 20px; }
+
+.training-cohort-list, .training-round-list { margin: 0; padding: 0; list-style: none; }
+.training-cohort-list { display: grid; gap: 8px; }
+.training-cohort-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  color: var(--studio-ink);
+  background: #fff;
+  border: 1px solid var(--studio-line);
+  border-radius: 11px;
+  padding: 12px;
+  cursor: pointer;
+}
+.training-cohort-list button[aria-pressed="true"] { border-color: var(--studio-accent); background: #f4f2ff; }
+.training-cohort-list small { display: block; color: var(--studio-muted); margin-top: 2px; }
+.training-detail { margin-top: 28px; }
+.training-detail > .team-grid { margin-bottom: 16px; }
+.training-round-list li + li { border-top: 1px solid var(--studio-line); margin-top: 14px; padding-top: 14px; }
+.training-round-list li > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.training-round-list p { font-size: 13px; margin: 3px 0; color: var(--studio-muted); }
+.training-links { margin-top: 6px; }
+.training-time-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 173px), 1fr)); gap: 8px; }
+.training-detail .dash-card > .ops-muted { margin-top: 12px; }
+.team-member-action { white-space: nowrap; text-align: right; }

@@ -40,6 +40,9 @@ type CheckIn = {
   status: "scheduled" | "open" | "closed";
   candidate: string | null;
   started: boolean;
+  training?: boolean;
+  can_start?: boolean;
+  signed_in?: boolean;
 };
 
 const dateTime = (value: number) =>
@@ -72,8 +75,20 @@ export function AuthPortal({
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
-    if (variant === "join" && params.has("code"))
-      setInviteCode(params.get("code")!.slice(0, 40));
+    if (variant === "join") {
+      const code =
+        params.get("code") || sessionStorage.getItem("proofloop-training-code");
+      if (code) {
+        setInviteCode(code.slice(0, 40));
+        if (!params.has("code"))
+          history.replaceState(
+            null,
+            "",
+            "/join#code=" + encodeURIComponent(code),
+          );
+      }
+      sessionStorage.removeItem("proofloop-training-code");
+    }
     const google = new URLSearchParams(window.location.search).get("google");
     if (variant !== "join") {
       const invite =
@@ -198,11 +213,12 @@ export function AuthPortal({
         id: result.session.id,
         access: result.access,
       };
+      const mode = checked?.training ? "account" : "drive";
       sessionStorage.setItem(
-        "proofloop-drive-session",
+        "proofloop-" + mode + "-session",
         JSON.stringify(credentials),
       );
-      router.replace(attemptPath("drive", credentials.id));
+      router.replace(attemptPath(mode, credentials.id));
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
@@ -289,7 +305,9 @@ export function AuthPortal({
                       ? "This check-in hasn’t opened yet."
                       : checked.status === "closed"
                         ? "This check-in has closed."
-                        : `Your access is open, ${checked.candidate}.`}
+                        : checked.can_start === false
+                          ? "Sign in with the email your training team invited."
+                          : `Your access is open, ${checked.candidate}.`}
                   </p>
                   <dl>
                     <dt>Opens</dt>
@@ -297,7 +315,38 @@ export function AuthPortal({
                     <dt>Closes</dt>
                     <dd>{dateTime(checked.closes)}</dd>
                   </dl>
-                  {checked.status === "open" && (
+                  {checked.training &&
+                    checked.can_start === false &&
+                    checked.status !== "closed" && (
+                      <div className="training-links">
+                        <Link
+                          className="studio-btn accent"
+                          href="/sign-in?next=%2Fjoin"
+                          onClick={() =>
+                            sessionStorage.setItem(
+                              "proofloop-training-code",
+                              inviteCode,
+                            )
+                          }
+                        >
+                          {checked.signed_in ? "Switch account" : "Sign in"}{" "}
+                          <ArrowRight size={16} />
+                        </Link>
+                        <Link
+                          className="table-link"
+                          href="/sign-up?next=%2Fjoin"
+                          onClick={() =>
+                            sessionStorage.setItem(
+                              "proofloop-training-code",
+                              inviteCode,
+                            )
+                          }
+                        >
+                          Create an account
+                        </Link>
+                      </div>
+                    )}
+                  {checked.status === "open" && checked.can_start !== false && (
                     <button
                       className="studio-btn accent portal-submit"
                       disabled={busy}
@@ -399,7 +448,7 @@ export function AuthPortal({
                   Forgot your password?
                 </Link>
               )}
-              {!signup && !invitation && (
+              {!signup && !invitation && returnTo !== "/join" && (
                 <section
                   className="portal-demo"
                   aria-labelledby="demo-access-title"

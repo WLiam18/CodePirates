@@ -27,7 +27,7 @@ HEADER_ALIASES = {
     "name": "name", "full name": "name", "candidate name": "name",
     "email": "email", "email address": "email", "candidate email": "email",
     "department": "department", "branch": "department", "program": "department",
-    "candidate id": "external_id", "student id": "external_id", "roll number": "external_id",
+    "employee id": "external_id", "candidate id": "external_id", "student id": "external_id", "roll number": "external_id",
 }
 
 
@@ -162,10 +162,10 @@ def drive_view(row, status):
     }
 
 
-def workbook_response(headers, rows, filename):
+def workbook_response(headers, rows, filename, *, sheet_name="Candidates"):
     book = Workbook()
     sheet = book.active
-    sheet.title = "Candidates"
+    sheet.title = sheet_name
     sheet.append(headers)
     for row in rows:
         sheet.append(row)
@@ -213,7 +213,8 @@ def campaign_list(workspace_id, individual):
         drives = connection.execute(store.sql(f"""
             SELECT d.id, d.name, d.opens, d.closes, d.challenges FROM drives d
             LEFT JOIN individual_assessments a ON a.drive_id = d.id
-            WHERE d.workspace_id = ? AND a.drive_id {condition} ORDER BY d.opens DESC
+            LEFT JOIN training_rounds t ON t.drive_id = d.id
+            WHERE d.workspace_id = ? AND t.drive_id IS NULL AND a.drive_id {condition} ORDER BY d.opens DESC
         """), (workspace_id,)).fetchall()
         statuses = {}
         candidates = {}
@@ -221,7 +222,8 @@ def campaign_list(workspace_id, individual):
             SELECT d.id, i.candidate, s.data FROM drives d
             LEFT JOIN individual_assessments a ON a.drive_id = d.id
             JOIN drive_invites i ON i.drive_id = d.id LEFT JOIN sessions s ON s.id = i.session_id
-            WHERE d.workspace_id = ? AND a.drive_id {condition}
+            LEFT JOIN training_rounds t ON t.drive_id = d.id
+            WHERE d.workspace_id = ? AND t.drive_id IS NULL AND a.drive_id {condition}
         """), (workspace_id,)):
             statuses.setdefault(drive_id, Counter())[status_for(data)] += 1
             if individual:
@@ -284,8 +286,7 @@ async def create(request: Request, file: Annotated[UploadFile, File()], name: An
     return await run_in_threadpool(create_drive, request, data, name, opens, closes, challenge_ids)
 
 
-def create_drive(request, data, name, opens, closes, challenge_ids):
-    user = accounts.require(request, admin=True)
+def campaign_plan(workspace_id, name, opens, closes, challenge_ids):
     name = name.strip()
     if not name:
         raise HTTPException(422, "Enter a drive name.")
@@ -295,13 +296,19 @@ def create_drive(request, data, name, opens, closes, challenge_ids):
     now = time.time()
     if start < int(now) or start > now + 365 * 86400 or end <= start or end - start > 7 * 86400:
         raise HTTPException(422, "Schedule a future window of up to seven days, within the next year.")
-    available = store.workspace_challenges(user["workspace_id"])
+    available = store.workspace_challenges(workspace_id)
     selected = set(challenge_ids)
     if not 1 <= len(selected) <= 20 or any(key not in available or not available[key]["published"] for key in selected):
         raise HTTPException(422, "Choose up to 20 published challenges.")
     pool = {key: available[key] for key in sorted(selected)}
     if end - start < max(item["minutes"] for item in pool.values()) * 60:
         raise HTTPException(422, "Allow enough time for the longest selected challenge.")
+    return name, start, end, pool
+
+
+def create_drive(request, data, name, opens, closes, challenge_ids):
+    user = accounts.require(request, admin=True)
+    name, start, end, pool = campaign_plan(user["workspace_id"], name, opens, closes, challenge_ids)
     roster = read_roster(data)
     drive_id = uuid.uuid4().hex
     assignments = pick_assignments(pool, len(roster))
@@ -383,12 +390,21 @@ def find_invite(connection, raw):
     if len(code) != 16 or any(char not in CODE_ALPHABET for char in code):
         raise HTTPException(404, "This access code is invalid. Check your invitation and try again.")
     row = connection.execute(store.sql("""
-        SELECT d.id, d.workspace_id, d.name, d.opens, d.closes, d.challenges, i.candidate, i.challenge_id, i.session_id
-        FROM drive_invites i JOIN drives d ON d.id = i.drive_id WHERE i.code = ?
+        SELECT d.id, d.workspace_id, d.name, d.opens, d.closes, d.challenges, i.candidate, i.challenge_id, i.session_id,
+               t.member_id, m.email, demo.id
+        FROM drive_invites i JOIN drives d ON d.id = i.drive_id
+        LEFT JOIN training_invites t ON t.code = i.code LEFT JOIN training_members m ON m.id = t.member_id
+        LEFT JOIN demo_workspaces demo ON demo.id = d.workspace_id
+        WHERE i.code = ?
     """), (code,)).fetchone()
     if not row:
         raise HTTPException(404, "This access code is invalid. Check your invitation and try again.")
     return code, row
+
+
+def training_identity(user, email, demo_workspace):
+    return (user and user["email"] == email and
+            (user["workspace_id"] == demo_workspace if user["demo"] else not demo_workspace))
 
 
 @router.post("/check-in")
@@ -397,24 +413,43 @@ def check_in(payload: CheckIn, request: Request):
     with store.db() as connection:
         _, row = find_invite(connection, payload.code)
     status = drive_state(row[3], row[4])
+    training = row[9] is not None
+    user = accounts.current(request) if training else None
+    identified = not training or bool(training_identity(user, row[10], row[11]))
     return {"name": row[2], "opens": row[3], "closes": row[4], "status": status,
-            "candidate": json.loads(row[6])["name"] if status == "open" else None,
-            "started": bool(row[8]) if status == "open" else False}
+            "candidate": json.loads(row[6])["name"] if status == "open" and identified else None,
+            "started": bool(row[8]) if status == "open" and identified else False,
+            "training": training, "signed_in": bool(user), "can_start": identified}
 
 
 def redeem(payload, request, initialize):
     accounts.limit(request, "drive-redeem", 800, 60)
+    user = accounts.current(request)
     with store.db() as connection:
         code, row = find_invite(connection, payload.code)
-        drive_id, workspace_id, _, opens, closes, challenges, candidate, challenge_id, existing = row
+        drive_id, workspace_id, title, opens, closes, challenges, candidate, challenge_id, existing, member_id, email, demo = row
         if time.time() < opens:
             raise HTTPException(403, "Check-in has not opened yet.")
         if time.time() >= closes:
             raise HTTPException(410, "This placement drive has closed.")
+        if member_id:
+            if not user:
+                raise HTTPException(401, "Sign in with the email your training team used to invite you.")
+            if not training_identity(user, email, demo):
+                raise HTTPException(403, "Sign in with the email your training team used to invite you.")
+            member = connection.execute(store.sql("""
+                UPDATE training_members SET account_id = ?
+                WHERE id = ? AND email = ? AND (account_id IS NULL OR account_id = ?) RETURNING id
+            """), (user["id"], member_id, email, user["id"])).fetchone()
+            if not member:
+                raise HTTPException(403, "This training invitation belongs to a different account.")
         if not existing:
             challenge = json.loads(challenges)[challenge_id]
             record = initialize(challenge, json.loads(candidate)["name"])
             record["deadline"] = min(record["deadline"], closes)
+            if member_id:
+                record["account_id"] = user["id"]
+                record["training_round"] = title
             changed = connection.execute(store.sql("UPDATE drive_invites SET session_id = ? WHERE code = ? AND session_id IS NULL"),
                                          (record["id"], code)).rowcount
             if time.time() >= closes:
@@ -423,6 +458,9 @@ def redeem(payload, request, initialize):
                 store.insert_session(connection, record)
                 connection.execute(store.sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, ?)"),
                                    (record["id"], workspace_id, drive_id))
+                if member_id:
+                    connection.execute(store.sql("INSERT INTO candidate_attempts (session_id, user_id) VALUES (?, ?)"),
+                                       (record["id"], user["id"]))
                 return record
             existing = connection.execute(store.sql("SELECT session_id FROM drive_invites WHERE code = ?"), (code,)).fetchone()[0]
         saved = connection.execute(store.sql("SELECT data, revision FROM sessions WHERE id = ?"), (existing,)).fetchone()

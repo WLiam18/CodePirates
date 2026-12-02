@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from . import accounts, notifications, staff, store
+from . import accounts, notifications, operations, staff, store
 
 router = APIRouter(prefix="/v1")
 FLOW_COOKIE = "proofloop_google_flow"
@@ -28,14 +28,16 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
 class StartGoogle(BaseModel):
-    mode: Literal["sign-in", "sign-up", "link"]
+    mode: Literal["sign-in", "sign-up", "link", "operator"]
     invitation: str = Field(default="", max_length=100)
     next: str = Field(default="", max_length=128)
 
 
 def return_path(value):
+    if value == "/join":
+        return value
     if isinstance(value, str) and re.fullmatch(
-        r"/workspace(?:\?view=(?:assessments|candidate|challenges|scorecards|drives|team|profile)(?:&drive=[a-f0-9]{32})?)?"
+        r"/workspace(?:\?view=(?:assessments|candidate|challenges|training|scorecards|drives|team|profile)(?:&drive=[a-f0-9]{32})?)?"
         r"|/practice\?account=1&id=[a-f0-9]{32}", value
     ):
         return value
@@ -130,7 +132,7 @@ def redirect(request, location):
 
 
 def failure(request, flow, code):
-    destination = {"sign-in": "/sign-in", "sign-up": "/sign-up", "link": "/workspace"}.get(
+    destination = {"sign-in": "/sign-in", "sign-up": "/sign-up", "link": "/workspace", "operator": "/operations"}.get(
         flow["mode"] if flow else "sign-in", "/sign-in")
     query = {"google": code}
     if destination != "/workspace" and flow and return_path(flow.get("next")) != "/workspace":
@@ -151,6 +153,11 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
     try:
         with store.db() as connection:
             linked = connection.execute(store.sql("SELECT user_id FROM google_identities WHERE subject = ?"), (subject,)).fetchone()
+            if flow["mode"] == "operator":
+                response = redirect(request, "/operations")
+                if not linked or not operations.issue_session(connection, request, response, linked[0], email):
+                    return failure(request, flow, "operator_denied")
+                return response
             if flow["mode"] == "link":
                 if not link_user or link_user["id"] != flow["user_id"] or link_user["email"] != email or link_user["demo"]:
                     return failure(request, flow, "link_mismatch")

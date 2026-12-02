@@ -84,6 +84,10 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
               GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",
               PROOFLOOP_INITIAL_ADMIN_INVITATION:
                 process.env.PROOFLOOP_INITIAL_ADMIN_INVITATION || "",
+              PROOFLOOP_OPERATOR_ACCOUNT_ID:
+                process.env.PROOFLOOP_OPERATOR_ACCOUNT_ID || "",
+              BREVO_API_KEY: process.env.BREVO_API_KEY || "",
+              BREVO_FROM: process.env.BREVO_FROM || "",
               RESEND_API_KEY: process.env.RESEND_API_KEY || "",
               RESEND_FROM: process.env.RESEND_FROM || "",
               RESEND_TEST_RECIPIENT: process.env.RESEND_TEST_RECIPIENT || "",

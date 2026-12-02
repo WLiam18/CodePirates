@@ -20,7 +20,8 @@ export default async function Page({
         process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
       )}
       recoveryAvailable={Boolean(
-        process.env.RESEND_API_KEY && process.env.RESEND_FROM,
+        (process.env.BREVO_API_KEY && process.env.BREVO_FROM) ||
+        (process.env.RESEND_API_KEY && process.env.RESEND_FROM),
       )}
     />
   );

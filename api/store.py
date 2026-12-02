@@ -158,6 +158,41 @@ def initialize():
         connection.execute("CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id)")
         connection.execute("CREATE TABLE IF NOT EXISTS email_outbox (id TEXT PRIMARY KEY, kind TEXT NOT NULL, recipient TEXT NOT NULL, data TEXT NOT NULL, available_at BIGINT NOT NULL, expires BIGINT, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, claim_id TEXT, claim_until BIGINT NOT NULL DEFAULT 0, provider_id TEXT)")
         connection.execute("CREATE INDEX IF NOT EXISTS email_outbox_due ON email_outbox (available_at, id) WHERE status = 'pending'")
+        connection.execute("CREATE INDEX IF NOT EXISTS email_outbox_status_time ON email_outbox (status, available_at)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS operator_sessions (
+            token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires BIGINT NOT NULL
+        )""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS client_workspaces (
+            workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id), organization TEXT NOT NULL, created BIGINT NOT NULL
+        )""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS operator_audit (
+            id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES client_workspaces(workspace_id),
+            actor_id TEXT NOT NULL REFERENCES users(id), action TEXT NOT NULL, occurred BIGINT NOT NULL
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS operator_audit_recent ON operator_audit (occurred DESC, id DESC)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS training_cohorts (
+            id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+            name TEXT NOT NULL, created BIGINT NOT NULL
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS training_cohort_workspace ON training_cohorts (workspace_id, created DESC)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS training_members (
+            id TEXT PRIMARY KEY, cohort_id TEXT NOT NULL REFERENCES training_cohorts(id),
+            name TEXT NOT NULL, email TEXT NOT NULL, department TEXT NOT NULL, external_id TEXT NOT NULL,
+            account_id TEXT REFERENCES users(id), UNIQUE (cohort_id, email)
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS training_member_account ON training_members (account_id)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS training_rounds (
+            drive_id TEXT PRIMARY KEY REFERENCES drives(id), cohort_id TEXT NOT NULL REFERENCES training_cohorts(id)
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS training_round_cohort ON training_rounds (cohort_id)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS training_invites (
+            code TEXT PRIMARY KEY REFERENCES drive_invites(code), member_id TEXT NOT NULL REFERENCES training_members(id)
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS training_invite_member ON training_invites (member_id)")
+        if DATABASE_URL:
+            for table in ("operator_sessions", "client_workspaces", "operator_audit", "training_cohorts",
+                          "training_members", "training_rounds", "training_invites"):
+                connection.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         if DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1":
             connection.execute("GRANT SELECT (status, available_at, claim_until) ON email_outbox TO postgres")
         import_legacy_sqlite(connection)
@@ -176,7 +211,8 @@ def import_legacy_sqlite(destination):
         "account_profiles", "account_sessions", "team_invitations", "staff_grants", "staff_invitations", "request_limits",
         "workspace_challenges", "drives", "individual_assessments", "drive_invites",
         "session_workspaces", "candidate_attempts", "google_identities", "google_flows",
-        "password_resets", "email_outbox",
+        "password_resets", "email_outbox", "client_workspaces", "operator_audit",
+        "training_cohorts", "training_members", "training_rounds", "training_invites",
     )
     from psycopg import sql as pg
 
@@ -264,7 +300,8 @@ def create_candidate_attempt(record, workspace_id, user_id):
         """), (user_id,))
         for (data,) in rows:
             existing = json.loads(data)
-            if (existing["challenge"]["id"] == record["challenge"]["id"] and existing["stage"] in ("build", "debug")
+            if (not existing.get("training_round") and existing["challenge"]["id"] == record["challenge"]["id"]
+                    and existing["stage"] in ("build", "debug")
                     and existing["deadline"] > record["started"]):
                 return existing
         insert_session(connection, record)

@@ -74,6 +74,15 @@ def prepare_initial_admin_invitation(connection, signature, user_id, email):
 
 
 def claim(connection, signature, email):
+    initial = connection.execute(sql("""
+        UPDATE client_workspaces SET created = created WHERE workspace_id = (
+            SELECT workspace_id FROM staff_invitations WHERE token = ? AND email = ? AND role = 'admin'
+        ) RETURNING workspace_id
+    """), (signature, email)).fetchone()
+    if initial and connection.execute(sql("""
+        SELECT 1 FROM staff_grants WHERE workspace_id = ? AND role = 'admin'
+    """), initial).fetchone():
+        raise invitation_error()
     row = connection.execute(sql(f"""
         UPDATE staff_invitations
         SET claimed = 1

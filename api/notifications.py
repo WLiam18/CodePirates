@@ -12,6 +12,7 @@ import secrets
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from email.utils import parseaddr
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +22,7 @@ import qrcode
 from . import staff, store
 
 RESEND_URL = "https://api.resend.com/emails"
+BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 logger = logging.getLogger(__name__)
 
 
@@ -33,7 +35,15 @@ def app_origin():
     return origin
 
 
+def mail_provider():
+    if os.getenv("BREVO_API_KEY") and "@" in parseaddr(os.getenv("BREVO_FROM", ""))[1]:
+        return "brevo"
+    return "resend" if os.getenv("RESEND_API_KEY") and os.getenv("RESEND_FROM") else None
+
+
 def mail_mode():
+    if mail_provider() == "brevo":
+        return "live"
     sender = os.environ.get("RESEND_FROM", "")
     if not sender or not os.environ.get("RESEND_API_KEY"):
         return "disabled"
@@ -55,15 +65,19 @@ def enqueue(connection, kind, event, recipient, data, due=None, expires=None):
     """), (key, kind, recipient, json.dumps(data), now if due is None else int(due), expires)).rowcount)
 
 
-def schedule_invitation(connection, code, candidate, drive_name, opens, closes, individual=False):
-    return enqueue(connection, "assessment_invite", code, candidate["email"], {
-        "name": candidate["name"], "assessment": drive_name, "code": code, "opens": opens,
-        "closes": closes, "individual": individual,
-    }, due=max(time.time(), opens - 900), expires=closes)
+def schedule_invitation(connection, code, candidate, drive_name, opens, closes, individual=False, cohort=None):
+    details = {"name": candidate["name"], "assessment": drive_name, "code": code,
+               "opens": opens, "closes": closes, "individual": individual, "cohort": cohort}
+    queued = enqueue(connection, "assessment_invite", code, candidate["email"], details,
+                     due=max(time.time(), opens - 900), expires=closes)
+    if cohort and closes - opens >= 7200:
+        reminder = closes - min(86400, (closes - opens) // 4)
+        enqueue(connection, "training_reminder", code, candidate["email"], details, due=reminder, expires=closes)
+    return queued
 
 
-def schedule_summary(connection, workspace_id, drive_id, drive_name, due):
-    data = {"drive_id": drive_id, "workspace_id": workspace_id, "assessment": drive_name}
+def schedule_summary(connection, workspace_id, drive_id, drive_name, due, cohort=None):
+    data = {"drive_id": drive_id, "workspace_id": workspace_id, "assessment": drive_name, "cohort": cohort}
     for (email,) in connection.execute(store.sql("""
         SELECT u.email FROM users u JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
         WHERE u.workspace_id = ?
@@ -85,7 +99,11 @@ def assessment_finished(connection, record):
     if invitation:
         candidate, drive_id, drive_name, workspace_id, individual = invitation
         contact = json.loads(candidate)
-        enqueue(connection, "candidate_complete", record["id"], contact["email"], {**data, "name": contact["name"]})
+        training = record.get("training_round")
+        enqueue(connection, "candidate_complete", record["id"], contact["email"], {
+            **data, "name": contact["name"], "training": bool(training), "account": bool(training),
+            **({"assessment": training} if training else {}),
+        })
         if individual:
             schedule_summary(connection, workspace_id, drive_id, drive_name, time.time())
         return
@@ -124,9 +142,12 @@ def message(kind, data):
         subject, tag, title = "Welcome to ProofLoop", "Your account", f"Welcome, {name}"
         intro = f"Your ProofLoop account is ready. Open {data['workspace']} to get started."
         link, action = origin + "/workspace", "Open your workspace"
-    elif kind == "team_invite":
-        subject, tag, title = "You’re invited to review assessments", "Team invitation", f"Join {data['workspace']}"
-        intro = f"{name} invited you to join the workspace as an evaluator."
+    elif kind in ("team_invite", "admin_invite"):
+        admin = kind == "admin_invite"
+        subject = "Set up your ProofLoop workspace" if admin else "You’re invited to review assessments"
+        tag, title = "Team invitation", f"Join {data['workspace']}"
+        intro = ("ProofLoop invited you to administer this workspace. After signing in, you can invite trainers and set up assessments."
+                 if admin else f"{name} invited you to join the workspace as an evaluator.")
         link = origin + "/sign-up#invite=" + quote(data["token"], safe="")
         action = "Accept invitation"
         details = [("Accept by", schedule_time(data["expires"]))]
@@ -135,11 +156,19 @@ def message(kind, data):
         intro = "This link expires in 30 minutes. If you didn’t ask for a reset, you can ignore this email."
         link = origin + "/reset-password#token=" + quote(data["token"], safe="")
         action = "Reset password"
-    elif kind == "assessment_invite":
+    elif kind in ("assessment_invite", "training_reminder"):
+        cohort = data.get("cohort")
         subject, tag, title = f"Your ProofLoop check-in · {assessment}", "Assessment invitation", assessment
-        intro = f"Hi {name}, here’s your private check-in for the assessment. Open the link or scan the QR code during the time window below."
+        intro = f"Hi {name}, here’s your private check-in. Open the link or scan the QR code during the time window below."
+        if cohort:
+            tag = "Training cohort"
+            if kind == "training_reminder":
+                subject = f"Training reminder · {assessment}"
+                intro = f"Hi {name}, there’s still time to submit your round for {cohort}. Sign in with the invited email to continue."
+            else:
+                intro = f"Hi {name}, your round for {cohort} is scheduled. Sign in with the email this invitation was sent to."
         link = origin + "/join#code=" + quote(data["code"], safe="")
-        action = "Open candidate check-in"
+        action = "Open training check-in" if cohort else "Open candidate check-in"
         details = [("Opens", schedule_time(data["opens"])), ("Closes", schedule_time(data["closes"])),
                    ("Access code", data["code"])]
         attachment = qr_attachment(link)
@@ -147,12 +176,16 @@ def message(kind, data):
         ended = data["expired"]
         subject = "Your assessment window has ended" if ended else "Your assessment was submitted"
         tag, title = "Assessment update", subject
+        reviewers = "training team" if data.get("training") else "assessment team"
         intro = (f"Hi {name}, the time window for {assessment} has closed."
-                 if ended else f"Hi {name}, we received your submission for {assessment}. Your hiring team can now review it.")
+                 if ended else f"Hi {name}, we received your submission for {assessment}. Your {reviewers} can now review it.")
         link, action = (origin + "/workspace", "Open your workspace") if data.get("account") else (None, None)
     elif kind == "evaluator_summary":
         subject, tag, title = f"Assessment summary · {assessment}", "Evaluator update", assessment
         intro = "The assessment window has ended or the individual submission is ready for review."
+        if data.get("cohort"):
+            subject = f"Training round summary · {assessment}"
+            intro = f"The round for {data['cohort']} has closed. Review the submitted assessments in your workspace."
         counts = data["counts"]
         details = [("Invited", str(counts["invited"])), ("Submitted", str(counts["complete"])),
                    ("Timed out", str(counts["expired"])), ("Didn’t start", str(counts["absent"]))]
@@ -162,7 +195,7 @@ def message(kind, data):
     return subject, tag, title, intro, details, link, action, attachment
 
 
-def render(kind, data):
+def render(kind, data, inline_qr=True):
     subject, tag, title, intro, details, link, action, attachment = message(kind, data)
     escape = html.escape
     subject = " ".join(subject.split())
@@ -175,7 +208,9 @@ def render(kind, data):
     button = (f'<a href="{escape(link, quote=True)}" style="display:inline-block;background:#403acb;color:#fff;'
               f'text-decoration:none;font-weight:bold;padding:12px 18px;border-radius:8px">{escape(action)}</a>') if link else ""
     qr = ('<p style="margin:22px 0 0"><img src="cid:proofloop-check-in" width="156" height="156" '
-          'alt="Candidate check-in QR code"></p>') if attachment else ""
+          'alt="Check-in QR code"></p>') if attachment and inline_qr else ""
+    if attachment and not inline_qr:
+        qr = '<p style="margin:18px 0 0;color:#575766">The check-in QR code is attached.</p>'
     body = f"""<!doctype html><html lang="en"><body style="margin:0;background:#faf9f6;color:#171728;font-family:Arial,sans-serif">
 <table role="presentation" width="100%" style="background:#faf9f6"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" style="max-width:570px;background:#fff;border:1px solid #dedee7;border-radius:16px">
@@ -239,10 +274,43 @@ def settle(job, status, event=None, retry=0):
         """), (status, int(time.time()) + retry, event, status, job["id"], job["lease"]))
 
 
+def send(client, provider, job, data):
+    if provider == "brevo":
+        name, email = parseaddr(os.environ["BREVO_FROM"])
+        message = render(job["kind"], data, inline_qr=False)
+        payload = {"sender": {"email": email, "name": name or "ProofLoop"},
+                   "to": [{"email": job["recipient"]}], "subject": message["subject"],
+                   "htmlContent": message["html"], "textContent": message["text"],
+                   "headers": {"IdempotencyKey": job["id"]}}
+        if message.get("attachments"):
+            payload["attachment"] = [{"name": item["filename"], "content": item["content"]}
+                                     for item in message["attachments"]]
+        return client.post(BREVO_URL, headers={"api-key": os.environ["BREVO_API_KEY"]}, json=payload)
+    return client.post(RESEND_URL, headers={
+        "Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+        "Idempotency-Key": "proofloop/" + job["id"],
+    }, json={"from": os.environ["RESEND_FROM"], "to": [job["recipient"]], **render(job["kind"], data)})
+
+
+def training_reminder_due(code):
+    with store.db() as connection:
+        row = connection.execute(store.sql("""
+            SELECT s.data FROM training_invites f JOIN drive_invites i ON i.code = f.code
+            LEFT JOIN sessions s ON s.id = i.session_id WHERE f.code = ?
+        """), (code,)).fetchone()
+    if not row:
+        return False
+    if not row[0]:
+        return True
+    record = json.loads(row[0])
+    return record["stage"] in ("build", "debug") and record["deadline"] > time.time()
+
+
 def drain(limit=24):
     mode = mail_mode()
     if mode == "disabled":
         return 0
+    provider = mail_provider()
     handled = 0
     with httpx.Client(timeout=7) as client:
         for _ in range(limit):
@@ -264,11 +332,14 @@ def drain(limit=24):
                     if data is False:
                         settle(job, "pending", retry=60)
                         continue
-                elif job["kind"] in ("team_invite", "password_reset"):
+                elif job["kind"] == "training_reminder" and not training_reminder_due(data["code"]):
+                    settle(job, "skipped")
+                    continue
+                elif job["kind"] in ("team_invite", "admin_invite", "password_reset"):
                     token_hash = hashlib.sha256(data["token"].encode()).hexdigest()
                     now = int(time.time())
                     with store.db() as connection:
-                        if job["kind"] == "team_invite":
+                        if job["kind"] in ("team_invite", "admin_invite"):
                             available = staff.pending(connection, token_hash, job["recipient"], now)
                         else:
                             available = connection.execute(store.sql(
@@ -277,12 +348,11 @@ def drain(limit=24):
                     if not available:
                         settle(job, "skipped")
                         continue
-                result = client.post(RESEND_URL, headers={
-                    "Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
-                    "Idempotency-Key": "proofloop/" + job["id"],
-                }, json={"from": os.environ["RESEND_FROM"], "to": [job["recipient"]], **render(job["kind"], data)})
+                result = send(client, provider, job, data)
                 if result.is_success:
-                    settle(job, "sent", result.json().get("id"))
+                    settle(job, "sent", result.json().get("messageId" if provider == "brevo" else "id"))
+                elif provider == "brevo" and result.status_code == 400 and result.json().get("code") == "duplicate_parameter":
+                    settle(job, "sent")
                 elif result.status_code in (408, 409, 429) or result.status_code >= 500:
                     backoff = min(3600, 30 * 2 ** min(job["attempts"], 7))
                     settle(job, "pending", f"http-{result.status_code}", backoff)

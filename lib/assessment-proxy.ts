@@ -101,7 +101,9 @@ export async function forwardAssessment(
       const destination = response.headers.get("location");
       if (
         !destination ||
-        (!/^\/(sign-in|sign-up|workspace)(\?|#|$)/.test(destination) &&
+        (!/^\/(sign-in|sign-up|workspace|operations)(\?|#|$)/.test(
+          destination,
+        ) &&
           accountDestination(destination) !== destination)
       ) {
         return Response.json(

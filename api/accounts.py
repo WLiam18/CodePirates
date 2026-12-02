@@ -89,6 +89,10 @@ class AvatarPreference(BaseModel):
     avatar: Literal["round-glasses", "beanie", "curly", "headphones", "fringe", "ponytail", "wavy", "star-glasses"] | None
 
 
+class WorkspaceName(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
 def user_view(row):
     user = dict(zip(("id", "name", "email", "role", "workspace_id", "workspace", "avatar", "demo", "google_connected"), row))
     user["demo"] = bool(user.get("demo"))
@@ -365,15 +369,27 @@ def team(request: Request):
     owner = require(request, admin=True)
     with db() as connection:
         return [
-            {"name": name, "email": display_email(email, owner["workspace_id"], role), "role": role}
-            for name, email, role in connection.execute(sql(f"""
-                SELECT u.name, u.email, {staff.ACCOUNT_ROLE} AS role
+            {"id": user_id, "name": name, "email": display_email(email, owner["workspace_id"], role),
+             "role": role, "removable": bool(granted) and role == "evaluator"}
+            for user_id, name, email, role, granted in connection.execute(sql(f"""
+                SELECT u.id, u.name, u.email, {staff.ACCOUNT_ROLE} AS role, g.user_id
                 FROM users u LEFT JOIN demo_workspaces d ON d.id = u.workspace_id
                 {staff.GRANT_JOIN}
                 WHERE u.workspace_id = ? AND ({staff.ACCOUNT_ROLE}) IN ('admin', 'evaluator')
                 ORDER BY role, u.name
             """), (owner["workspace_id"],))
         ]
+
+
+@router.put("/team/workspace")
+def rename_workspace(payload: WorkspaceName, request: Request):
+    owner = require(request, admin=True)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a workspace name.")
+    with db() as connection:
+        connection.execute(sql("UPDATE workspaces SET name = ? WHERE id = ?"), (name, owner["workspace_id"]))
+    return account_settings({**owner, "workspace": name})
 
 
 @router.post("/team/invitations", status_code=201)
@@ -396,3 +412,45 @@ def invite(payload: Invitation, request: Request):
                 "name": owner["name"], "workspace": owner["workspace"], "token": token, "expires": expires,
             }, expires=expires)
     return {"token": token, "expires": expires, "email_queued": queued}
+
+
+@router.get("/team/invitations")
+def pending_invitations(request: Request):
+    owner = require(request, admin=True)
+    with db() as connection:
+        rows = connection.execute(sql(f"""
+            SELECT DISTINCT email FROM staff_invitations WHERE workspace_id = ? AND role = 'evaluator'
+              AND claimed = 0 AND expires > ? AND {staff.ACTIVE_ISSUER} ORDER BY email
+        """), (owner["workspace_id"], int(time.time())))
+        return [row[0] for row in rows]
+
+
+@router.post("/team/invitations/cancel", status_code=204)
+def cancel_invitation(payload: Invitation, request: Request):
+    owner = require(request, admin=True)
+    with db() as connection:
+        connection.execute(sql("""
+            DELETE FROM staff_invitations WHERE workspace_id = ? AND email = ?
+              AND role = 'evaluator' AND claimed = 0
+        """), (owner["workspace_id"], payload.email))
+
+
+@router.delete("/team/members/{member_id}", status_code=204)
+def remove_evaluator(member_id: str, request: Request):
+    owner = require(request, admin=True)
+    with db() as connection:
+        member = connection.execute(sql("""
+            UPDATE users SET name = name WHERE id = ? AND workspace_id = ? RETURNING id
+        """), (member_id, owner["workspace_id"])).fetchone()
+        removed = member and connection.execute(sql("""
+            DELETE FROM staff_grants WHERE user_id = ? AND workspace_id = ? AND role = 'evaluator' RETURNING user_id
+        """), (member_id, owner["workspace_id"])).fetchone()
+        if not removed:
+            raise HTTPException(404, "Evaluator was not found in this workspace.")
+        workspace = owner["workspace_id"]
+        if not owner["demo"]:
+            workspace = uuid.uuid4().hex
+            connection.execute(sql("INSERT INTO workspaces (id, name) VALUES (?, 'Personal practice')"), (workspace,))
+        connection.execute(sql("UPDATE users SET workspace_id = ?, role = 'candidate' WHERE id = ?"),
+                           (workspace, member_id))
+        connection.execute(sql("DELETE FROM account_sessions WHERE user_id = ?"), (member_id,))

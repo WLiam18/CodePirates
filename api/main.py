@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import accounts, drives, google_login, grading, intelligence, notifications, races, runner, store
+from . import accounts, drives, google_login, grading, intelligence, notifications, operations, races, runner, store, training
 from .race_updates import RaceUpdates
 from .catalog import COMMON_RUBRIC
 
@@ -49,6 +49,8 @@ def summary(record, evaluator=True):
             "stage": record["stage"], "deadline": record["deadline"], "started": record["started"], "synthetic": record["synthetic"],
             "score": grading.score(record), "used": grading.tokens(record),
             "turn_count": len(record["turns"])}
+    if record.get("training_round"):
+        result["training_round"] = record["training_round"]
     if evaluator:
         usage = grading.token_metrics(record)
         result.update(saved=usage["estimated_saved"], token_metrics=usage)
@@ -247,6 +249,8 @@ app = FastAPI(title="ProofLoop Assessment API", lifespan=lifespan)
 app.include_router(accounts.router)
 app.include_router(google_login.router)
 app.include_router(drives.router)
+app.include_router(operations.router)
+app.include_router(training.router)
 app.include_router(races.router)
 
 @app.middleware("http")
@@ -340,7 +344,8 @@ def candidate_workspace(request: Request):
     challenges = store.workspace_challenges(user["workspace_id"])
     attempts = sorted(store.candidate_records(user["id"]), key=lambda row: row["started"], reverse=True)
     return {"challenges": [packed_challenge(row) for row in challenges.values() if row["published"]],
-            "attempts": [summary(expire(row), evaluator=False) for row in attempts]}
+            "attempts": [summary(expire(row), evaluator=False) for row in attempts],
+            "training": training.learner_rounds(user["id"])}
 
 @app.post("/v1/candidate/challenges/{slug}")
 def start_candidate_attempt(slug: str, request: Request):
