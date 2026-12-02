@@ -3,10 +3,11 @@ import json
 import logging
 import os
 import re
-from concurrent.futures import Future
+import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore
 
 import httpx
 from openai_harmony import (
@@ -194,31 +195,30 @@ def generate(messages, key, maximum):
 
 _laya_slot = BoundedSemaphore(1)
 
-@lru_cache(maxsize=1)
-def laya_agent():
-    import laya
-    return laya.Agent(os.getenv("LAYA_MODEL", "convaiinnovations/laya"), vegaml=False)
 
 def laya_predict(state, questions):
     if not _laya_slot.acquire(timeout=2):
         raise TimeoutError("The local grader is busy.")
-    pending = Future()
-
-    def predict():
-        try:
-            pending.set_result(laya_agent().predict(state, questions)["answers"])
-        except Exception as error:
-            pending.set_exception(error)
-        finally:
-            _laya_slot.release()
-
-    worker = Thread(target=predict, daemon=True)
+    worker_env = {
+        name: os.environ[name]
+        for name in ("PATH", "HOME", "SYSTEMROOT", "TMPDIR", "XDG_CACHE_HOME",
+                     "HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "LAYA_MODEL")
+        if name in os.environ
+    }
+    worker_env["OMP_NUM_THREADS"] = "1"
     try:
-        worker.start()
-    except RuntimeError:
+        result = subprocess.run(
+            [sys.executable, "-m", "api.laya_worker"],
+            input=json.dumps([state, questions]),
+            env=worker_env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=35,
+        )
+        return json.loads(result.stdout)
+    finally:
         _laya_slot.release()
-        raise
-    return pending.result(timeout=35)
 
 
 def laya_scores(challenge, initial, followup):
