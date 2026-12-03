@@ -1108,6 +1108,54 @@
   transform: rotate(8deg);
   pointer-events: none;
 }
+
+@media (min-width: 641px) {
+  .portal-invitation .portal-content {
+    min-width: 0;
+  }
+  .portal-invitation .portal-form {
+    padding-block: clamp(18px, 3.5svh, 38px) 12px;
+  }
+  .portal-invitation .portal-art {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    height: calc(100svh - 32px);
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) repeat(3, auto);
+    gap: clamp(10px, 2.6svh, 24px);
+    padding: clamp(18px, 4.8svh, 64px) clamp(22px, 4.4vw, 62px);
+  }
+  .portal-invitation .portal-doodle {
+    position: static;
+    justify-self: end;
+    align-self: center;
+    width: min(58%, 229px);
+    max-height: 90%;
+    object-fit: contain;
+  }
+  .portal-invitation .portal-art-icon {
+    width: clamp(42px, 9svh, 72px);
+    height: clamp(42px, 9svh, 72px);
+  }
+  .portal-invitation .portal-art-icon svg {
+    width: 50%;
+    height: 50%;
+  }
+  .portal-invitation .portal-art-text h2 {
+    font-size: clamp(29px, min(4.8vw, 7svh), 69px);
+  }
+  .portal-invitation .portal-art-text p {
+    margin-top: clamp(8px, 2svh, 16px);
+    font-size: clamp(14px, 2.2svh, 17px);
+  }
+  .portal-invitation .portal-art-footer {
+    padding-top: clamp(8px, 2svh, 18px);
+  }
+}
+
 .assessment-empty-doodle {
   width: 70px;
   height: auto;

@@ -226,7 +226,7 @@ export function AuthPortal({
   }
 
   return (
-    <main className="portal-layout">
+    <main className={invitation ? "portal-layout portal-invitation" : "portal-layout"}>
       <div className="portal-content">
         <header className="portal-header">
           <Logo />
