@@ -12,14 +12,15 @@ from openpyxl import load_workbook
 
 from api import grading, intelligence, runner, store
 from api.catalog import TEMPLATES
-from api.main import app, initial
+from api.main import app, grade_submission, initial, process_due_assessments
 
 class AssessmentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.settings = patch.multiple(store, SQLITE_PATH=Path(self.temp.name) / "assessment.sqlite", DATABASE_URL="")
         self.settings.start()
-        self.environment = patch.dict(os.environ, {"ADMIN_ACCESS_KEY": "local-integration-test"})
+        self.environment = patch.dict(os.environ, {"ADMIN_ACCESS_KEY": "local-integration-test",
+                                                  "PROOFLOOP_ASSESSMENT_WORKER": "0"})
         self.environment.start()
         self.client = TestClient(app)
         self.client.__enter__()
@@ -35,7 +36,7 @@ class AssessmentTests(unittest.TestCase):
         self.settings.stop()
         self.temp.cleanup()
 
-    def apply_ai(self, code, prompt="Implement this."):
+    def apply_ai(self, code, prompt="Normalize negative delays to a nonnegative value."):
         usage = {"input": 100, "output": 50, "cached": 0}
         with patch.object(intelligence, "generate", return_value=("Proposed change.", code, usage)):
             response = self.client.post(self.sid + "/prompt", headers=self.headers, json={"prompt": prompt})
@@ -54,7 +55,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertTrue(all(case["id"] not in {"case-5", "case-6", "case-7", "case-8"} for case in public["cases"]))
         with patch.dict(os.environ, {"GROQ_API_KEY": ""}):
             response = self.client.post(self.sid + "/prompt", headers=self.headers,
-                                        json={"prompt": "Implement the scheduling function", "request_id": "no-key"})
+                                        json={"prompt": "Return zero when a retry is due.", "request_id": "no-key"})
         self.assertEqual(response.status_code, 502)
         self.assertIn("Groq API key", response.json()["detail"])
         record = self.client.get(self.sid, headers=self.headers).json()
@@ -62,8 +63,106 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(record["used"], 0)
         self.assertNotIn("token_metrics", record)
         self.assertNotIn("compaction", record)
-        quote = self.client.post(self.sid + "/estimate", headers=self.headers, json={"prompt": "Implement the retry scheduler"}).json()
+        quote = self.client.post(self.sid + "/estimate", headers=self.headers, json={"prompt": "Return zero when a retry is due."}).json()
         self.assertEqual(set(quote["context"]), {"compact"})
+
+    def test_underspecified_requests_are_rejected_before_provider_use(self):
+        with patch.object(intelligence, "generate") as generate:
+            for text in ("Solve the problem.", "Write the solution. Use Python 3.", "Return the complete solution when ready.",
+                         TEMPLATES[0]["description"]):
+                reply = self.client.post(self.sid + "/prompt", headers=self.headers, json={"prompt": text})
+                self.assertEqual(reply.status_code, 422, reply.text)
+            generate.assert_not_called()
+        current = self.client.get(self.sid, headers=self.headers).json()
+        self.assertEqual((current["turns"], current["used"]), ([], 0))
+        self.assertTrue(any(event["type"] == "Prompt needs more detail" for event in current["events"]))
+
+    def test_expiry_during_regression_reproduction_preserves_the_build(self):
+        record = initial(TEMPLATES[0], "Regression timing")
+        revision_id = record["revisions"][-1]["id"]
+
+        def evaluate(_source, _adapter, cases, _language):
+            reproduction = len(cases) != len(record["challenge"]["cases"])
+            if reproduction:
+                record["deadline"] = time.time() - 1
+            return [{**case, "passed": not reproduction, "actual": case["expected"], "error": None} for case in cases]
+
+        with patch.object(runner, "evaluate", side_effect=evaluate):
+            grade_submission(record, final=False)
+        self.assertEqual((record["stage"], record["completion_reason"]), ("expired", "time_limit"))
+        self.assertEqual(record["build_revision"], revision_id)
+        self.assertEqual(len(record["revisions"]), 1)
+        self.assertFalse(record["debug_results"])
+
+    def test_deadline_uses_the_applied_revision_with_no_candidate_poll(self):
+        key = self.sid.rsplit("/", 1)[-1]
+        applied = self.apply_ai(TEMPLATES[0]["reference"])
+        record = store.get("sessions", key)
+        record["deadline"] = time.time() - 1
+        store.save_session(record)
+
+        def evaluate(source, adapter, cases, language):
+            self.assertEqual(source, applied["code"])
+            return [{**case, "actual": case["expected"], "error": None, "passed": True} for case in cases]
+
+        with patch.object(runner, "evaluate", side_effect=evaluate) as runs, patch.object(grading, "laya_scores", return_value=({}, "review-required")):
+            self.assertEqual(process_due_assessments("deadline"), 1)
+            self.assertEqual(process_due_assessments("submission"), 1)
+            self.assertEqual(process_due_assessments("submission"), 0)
+            runs.assert_called_once()
+        closed = self.client.get(self.sid, headers=self.headers).json()
+        self.assertEqual((closed["stage"], closed["completion_reason"], closed["score"]["build"]), ("expired", "time_limit", 30))
+        self.assertEqual(closed["ended_at"], record["deadline"])
+        self.assertEqual(closed["checkpoints"]["build"], applied["revisions"][-1]["id"])
+        self.assertEqual(len(closed["revisions"]), 2)
+        self.assertNotIn("build_results", closed)
+        self.assertEqual(self.client.post(self.sid + "/run", headers=self.headers).status_code, 409)
+        self.assertEqual(self.client.get("/v1/evaluation/" + key).status_code, 403)
+        auth = {"X-Workspace-Key": "local-integration-test"}
+        review = self.client.get("/v1/evaluation/" + key, headers=auth).json()
+        self.assertEqual(review["score"], closed["score"])
+        self.assertTrue(any(row["hidden"] for row in review["build_results"]))
+        self.assertEqual(sum(event["type"] == "Deadline submission saved" for event in review["events"]), 1)
+
+    def test_deadline_runner_failure_can_be_retried_by_evaluator(self):
+        key = self.sid.rsplit("/", 1)[-1]
+        applied = self.apply_ai(TEMPLATES[0]["reference"])
+        record = store.get("sessions", key)
+        record["deadline"] = time.time() - 1
+        store.save_session(record)
+        process_due_assessments("deadline")
+        with patch.object(runner, "evaluate", side_effect=runner.RunnerError("runner unavailable")):
+            process_due_assessments("submission")
+            record = store.get("sessions", key)
+            self.assertEqual(record["operation"]["attempts"], 1)
+            record["operation"]["until"] = 0
+            store.save_session(record)
+            process_due_assessments("submission")
+        closed = self.client.get(self.sid, headers=self.headers).json()
+        self.assertEqual(closed["stage"], "expired")
+        self.assertTrue(closed["evaluation_error"])
+        retry = "/v1/evaluation/" + key + "/retry"
+        self.assertEqual(self.client.post(retry).status_code, 403)
+        with patch.object(runner, "evaluate", side_effect=lambda _code, _adapter, cases, _lang: [
+            {**case, "actual": case["expected"], "error": None, "passed": True} for case in cases
+        ]), patch.object(grading, "laya_scores", return_value=({}, "review-required")):
+            auth = {"X-Workspace-Key": "local-integration-test"}
+            self.assertEqual(self.client.post(retry, headers=auth).status_code, 200)
+        reviewed = self.client.get(self.sid, headers=self.headers).json()
+        self.assertIsNone(reviewed["evaluation_error"])
+        self.assertEqual(reviewed["checkpoints"]["build"], applied["revisions"][-1]["id"])
+
+    def test_integrity_receipts_are_idempotent_during_grading(self):
+        key = self.sid.rsplit("/", 1)[-1]
+        record = store.get("sessions", key)
+        record["operation"] = {"id": "running", "kind": "run", "until": time.time() + 30}
+        store.save_session(record)
+        event = {"type": "Tab switched", "id": str(uuid.uuid4()), "observed_at": time.time()}
+        for _ in range(2):
+            self.assertEqual(self.client.post(self.sid + "/integrity", headers=self.headers, json=event).status_code, 204)
+        current = self.client.get(self.sid, headers=self.headers).json()
+        self.assertEqual(len([row for row in current["events"] if row["type"] == "Tab switched"]), 1)
+        self.assertEqual(current["session_revision"], record["_revision"])
 
     def test_adaptive_compaction_preserves_full_evidence(self):
         record = initial(TEMPLATES[0], "Integration")
@@ -133,7 +232,7 @@ class AssessmentTests(unittest.TestCase):
             denied = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=forged)
             self.assertEqual(denied.status_code, 409)
             self.assertIn("read-only", denied.json()["detail"])
-            applied = self.apply_ai(adapter, "Fix the adapter.")
+            applied = self.apply_ai(adapter, "The adapter returns None instead of zero. Preserve zero when it receives that result.")
             repair = {"revision_id": applied["revisions"][-1]["id"], "stage": "debug", "request_id": str(uuid.uuid4())}
             with patch("api.main.schedule_submission"):
                 waiting = self.client.post(self.sid + "/submit?final=true", headers=self.headers, json=repair).json()
@@ -199,7 +298,7 @@ class AssessmentTests(unittest.TestCase):
         self.apply_ai(bad)
         failed = post("/run").json()
         self.assertLess(failed["published_runs"][-1]["counts"]["passed"], 4)
-        self.apply_ai(code, "Complete it.")
+        self.apply_ai(code, "Normalize negative delays to a nonnegative value.")
         injected = post("/submit").json()
         self.assertEqual(injected["stage"], "debug")
         self.assertEqual(injected["score"]["build"], 30)

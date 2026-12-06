@@ -1,5 +1,6 @@
 import io
 import re
+from datetime import datetime, timezone
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
@@ -112,6 +113,7 @@ def export(records):
     scores.title = "Scorecards"
     scores.append(["Candidate", "Challenge", "Stage", "Prompt quality /40", "Improvement /10", "Build /30", "Debug /20", "Total /100", "Tokens used", "Budget", "Synthetic", "Laya",
                    "Full-history total (est.)", "Input avoided (est.)", "Cached input (included)", "Debug prompts",
+                   "Grading status", "Completion reason", "Ended (UTC)", "Build revision", "Debug revision",
                    "Assessment type", "Group", "Round"])
     usage = workbook.create_sheet("Token analytics")
     usage.append(["Candidate", "Request", "Model", "Input", "Output", "Cached input", "Full history estimate", "Compact estimate", "Estimated saved", "Source",
@@ -125,9 +127,18 @@ def export(records):
         result = score(record)
         metrics = token_metrics(record)
         report = record.get("report", {})
+        operation = record.get("operation") or {}
+        ended = record.get("ended_at")
+        last = record.get("last_submission") or {}
+        status = ("Grading" if operation.get("kind") == "submit" else
+                  "Needs review" if record["stage"] in ("complete", "expired") and last.get("state") == "failed" else
+                  "Graded" if record["stage"] == "complete" or record.get("completion_reason") == "time_limit" else
+                  "Provisional")
         scores.append([record["candidate"], record["challenge"]["title"], record["stage"], *[result[k] for k in ("quality", "improvement", "build", "debug", "total")],
                        metrics["total"], record["challenge"]["budget"], record["synthetic"], result["laya"],
                        metrics["estimated_full_history_total"], metrics["estimated_saved"], metrics["cache_hits"], metrics["debug_prompts"],
+                       status, record.get("completion_reason"), datetime.fromtimestamp(ended, timezone.utc).isoformat() if ended else None,
+                       record.get("build_revision"), record.get("debug_revision"),
                        reporting_label.get(report.get("source")), report.get("group_name"), report.get("round_name")])
         for turn in record["turns"]:
             totals, context = turn["usage"], turn["context"]

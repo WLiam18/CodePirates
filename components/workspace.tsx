@@ -40,6 +40,37 @@ import {
 import { ErrorBox, Modal, Pill, ScoreTiles, TokenCard } from "./ui";
 import { DoodleLoading } from "./doodle-loading";
 
+type SavedPrompt = {
+  stage: string;
+  text: string;
+  revision?: string;
+  evidence: string;
+  requestId?: string;
+};
+
+type IntegrityEvent = {
+  id: string;
+  type: "Tab switched" | "Paste blocked" | "Connection lost" | "Connection restored";
+  observed_at: number;
+};
+
+function readBrowser<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBrowser(key: string, value: unknown) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Server revisions and receipts remain authoritative when storage is unavailable.
+  }
+}
+
 loader.config({ paths: { vs: "/monaco/vs" } });
 const Editor = dynamic(
   () => import("@monaco-editor/react").then((m) => m.Editor),
@@ -52,18 +83,6 @@ const Editor = dynamic(
     ),
   },
 );
-const DiffEditor = dynamic(
-  () => import("@monaco-editor/react").then((m) => m.DiffEditor),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="editor-loading">
-        <DoodleLoading label="Loading changes…" />
-      </div>
-    ),
-  },
-);
-
 function defineEditorTheme(monaco: Monaco) {
   monaco.editor.defineTheme("proofloop", {
     base: "vs",
@@ -85,6 +104,57 @@ function defineEditorTheme(monaco: Monaco) {
       "editorCursor.foreground": "#403ACB",
     },
   });
+}
+
+function CodeDiff({ original, modified, language }: { original: string; modified: string; language: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    let closed = false;
+    let release: (() => void) | undefined;
+    loader.init().then((monaco) => {
+      if (closed || !host.current) return;
+      defineEditorTheme(monaco);
+      const editor = monaco.editor.createDiffEditor(host.current, {
+        theme: "proofloop",
+        readOnly: true,
+        domReadOnly: true,
+        originalEditable: false,
+        automaticLayout: true,
+        renderSideBySide: false,
+        minimap: { enabled: false },
+      });
+      const before = monaco.editor.createModel(original, language);
+      const after = monaco.editor.createModel(modified, language);
+      editor.setModel({ original: before, modified: after });
+      release = () => {
+        editor.setModel(null);
+        editor.dispose();
+        before.dispose();
+        after.dispose();
+      };
+      setLoading(false);
+    }).catch(() => {
+      if (!closed) {
+        setUnavailable(true);
+        setLoading(false);
+      }
+    });
+    return () => {
+      closed = true;
+      release?.();
+    };
+  }, [language, modified, original]);
+
+  return (
+    <div>
+      {loading && <DoodleLoading label="Loading changes…" />}
+      {unavailable && <pre>{modified}</pre>}
+      <div ref={host} style={{ height: unavailable ? 0 : 350 }} />
+    </div>
+  );
 }
 const instructions =
   "Describe the change you want, or attach a failing test for targeted help.";
@@ -166,20 +236,25 @@ export function Workspace({
   const [snapshot, setSnapshot] = useState<Revision>();
   const [busy, setBusy] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
+  const [restored, setRestored] = useState(false);
   const [error, setError] = useState(incoming.submission?.error || "");
   const [promptError, setPromptError] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const [clock, setClock] = useState(Date.now);
+  const [clock, setClock] = useState(() => performance.now());
   const [clockOffset, setClockOffset] = useState(() =>
-    incoming.server_now ? incoming.server_now * 1000 - Date.now() : 0,
+    (incoming.server_now ? incoming.server_now * 1000 : Date.now()) - performance.now(),
   );
   const [pasteNotice, setPasteNotice] = useState<"code" | "prompt">();
   const actionInFlight = useRef(false);
-  const awaitingPrompt = useRef<string | null>(null);
+  const pendingPrompt = useRef<SavedPrompt | null>(null);
+  const seenRevision = useRef(incoming.session_revision);
+  const flushingIntegrity = useRef(false);
   const workspace = useRef<HTMLDivElement>(null);
   const chatBottom = useRef<HTMLDivElement>(null);
   const sid = "/sessions/" + credentials.id;
   const access = credentials.access;
+  const draftKey = "proofloop-prompt:" + credentials.id;
+  const integrityKey = "proofloop-integrity:" + credentials.id;
   const active = session.stage === "build" || session.stage === "debug";
   const { code, adapter } = session;
   const revisionId = session.revisions.at(-1)?.id;
@@ -196,45 +271,77 @@ export function Workspace({
   const timedOut = seconds <= 0;
   const receive = useCallback(
     (next: Session) => {
+      if (next.session_revision !== undefined) {
+        if (seenRevision.current !== undefined && next.session_revision < seenRevision.current) return;
+        seenRevision.current = next.session_revision;
+      }
       if (next.stage !== session.stage && next.stage === "debug") {
         setFile("adapter");
+        setDraft("");
+      }
+      if (next.stage !== session.stage || next.revisions.at(-1)?.id !== revisionId) {
         setAttached("");
         setProposal(undefined);
       }
       setSession(next);
       if (
-        awaitingPrompt.current &&
-        next.turns.some((turn) => turn.request_id === awaitingPrompt.current)
+        pendingPrompt.current?.requestId &&
+        next.turns.some((turn) => turn.request_id === pendingPrompt.current?.requestId)
       ) {
-        setDraft("");
-        setAttached("");
+        const completed = pendingPrompt.current;
+        setDraft((text) => text === completed?.text ? "" : text);
         setPromptError("");
-        awaitingPrompt.current = null;
+        pendingPrompt.current = null;
       }
       setReconnecting(false);
-      const now = Date.now();
+      const now = performance.now();
       if (next.server_now) setClockOffset(next.server_now * 1000 - now);
       setClock(now);
       update(next);
     },
-    [session.stage, update],
+    [revisionId, session.stage, update],
   );
 
   useEffect(() => {
-    const id = window.setInterval(() => setClock(Date.now()), 1000);
+    const saved = readBrowser<SavedPrompt | null>(draftKey, null);
+    if (saved?.stage === session.stage && !session.turns.some((turn) => saved.requestId && turn.request_id === saved.requestId)) {
+      setDraft(saved.text);
+      if (saved.revision === revisionId) {
+        setAttached(saved.evidence);
+        pendingPrompt.current = saved.requestId ? saved : null;
+      }
+    }
+    setRestored(true);
+    // The composer is keyed to the attempt, so restore only on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!restored) return;
+    const requestId = pendingPrompt.current?.text === draft ? pendingPrompt.current?.requestId : undefined;
+    writeBrowser(draftKey, active && draft.trim()
+      ? { stage: session.stage, text: draft, revision: revisionId, evidence: attached, requestId }
+      : null);
+  }, [active, attached, draft, draftKey, restored, revisionId, session.stage]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(performance.now()), 500);
     return () => window.clearInterval(id);
   }, []);
 
   useEffect(() => {
-    if (!active || (!session.busy && !timedOut) || busy) return;
+    if ((!active && !session.busy) || busy) return;
     const controller = new AbortController();
     let timer: number;
+    let polling = false;
 
     async function poll() {
+      if (polling || controller.signal.aborted || actionInFlight.current) return;
+      polling = true;
       try {
         const next = await request<Session>(sid, {
           access,
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]),
         });
         if (controller.signal.aborted || actionInFlight.current) return;
         receive(next);
@@ -247,7 +354,8 @@ export function Workspace({
               "Evaluation interrupted. Try submitting again.",
           );
         }
-        if (next.busy) timer = window.setTimeout(poll, 1600);
+        if (next.busy || next.stage === "build" || next.stage === "debug")
+          timer = window.setTimeout(poll, next.busy || timedOut ? 1600 : 15000);
       } catch (failure) {
         if (controller.signal.aborted) return;
         if (
@@ -262,15 +370,28 @@ export function Workspace({
           poll,
           failure instanceof RequestError && failure.retryAfter
             ? failure.retryAfter * 1000
-            : 2200,
+            : navigator.onLine ? 2500 : 10000,
         );
+      } finally {
+        polling = false;
       }
     }
 
-    timer = window.setTimeout(poll, session.busy ? 1000 : 100);
+    function now() {
+      window.clearTimeout(timer);
+      void poll();
+    }
+    function visible() {
+      if (!document.hidden) now();
+    }
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", visible);
+    timer = window.setTimeout(poll, session.busy || timedOut ? 700 : 12500);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", visible);
     };
   }, [
     access,
@@ -285,7 +406,7 @@ export function Workspace({
 
   useEffect(() => {
     setEstimate(undefined);
-    if (!draft.trim() || !active) return;
+    if (!draft.trim() || !active || timedOut || reconnecting || busy) return;
     let current = true;
     const pending = window.setTimeout(() => {
       request<Estimate>(sid + "/estimate", {
@@ -311,19 +432,59 @@ export function Workspace({
     session.stage,
     revisionId,
     session.used,
+    timedOut,
+    reconnecting,
+    busy,
   ]);
 
+  const flushIntegrity = useCallback(async () => {
+    if (flushingIntegrity.current || !navigator.onLine) return;
+    flushingIntegrity.current = true;
+    try {
+      for (const item of readBrowser<IntegrityEvent[]>(integrityKey, [])) {
+        await request(sid + "/integrity", {
+          access, method: "POST", data: item, signal: AbortSignal.timeout(11000),
+        });
+        const left = readBrowser<IntegrityEvent[]>(integrityKey, []).filter((row) => row.id !== item.id);
+        writeBrowser(integrityKey, left.length ? left : null);
+      }
+    } catch {
+      // Retry on reconnect. The server deduplicates acknowledged IDs.
+    } finally {
+      flushingIntegrity.current = false;
+    }
+  }, [access, integrityKey, sid]);
+
   const integrity = useCallback(
-    (type: "Tab switched" | "Paste blocked") => {
-      if (!active) return;
-      request(sid + "/integrity", {
-        access,
-        method: "POST",
-        data: { type },
-      }).catch(() => {});
+    (type: IntegrityEvent["type"]) => {
+      if (!active || timedOut) return;
+      const item = { id: crypto.randomUUID(), type, observed_at: (performance.now() + clockOffset) / 1000 };
+      writeBrowser(integrityKey, [...readBrowser<IntegrityEvent[]>(integrityKey, []).slice(-79), item]);
+      void flushIntegrity();
     },
-    [access, active, sid],
+    [active, clockOffset, flushIntegrity, integrityKey, timedOut],
   );
+
+  useEffect(() => {
+    function offline() {
+      setReconnecting(true);
+      integrity("Connection lost");
+    }
+    function online() {
+      integrity("Connection restored");
+      void flushIntegrity();
+    }
+    if (!navigator.onLine) setReconnecting(true);
+    void flushIntegrity();
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    const timer = window.setInterval(() => void flushIntegrity(), 20000);
+    return () => {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+      window.clearInterval(timer);
+    };
+  }, [flushIntegrity, integrity]);
 
   const blockPaste = useCallback(
     (field: "code" | "prompt") => {
@@ -383,8 +544,6 @@ export function Workspace({
     const submissionId = path.startsWith("/submit")
       ? crypto.randomUUID()
       : null;
-    if (path === "/prompt")
-      awaitingPrompt.current = (data as { request_id: string }).request_id;
     setError("");
     if (path === "/prompt") setPromptError("");
     setBusy(label);
@@ -392,6 +551,7 @@ export function Workspace({
       const result = await requestWhenReady<Session>(sid + path, {
         access,
         method: "POST",
+        signal: AbortSignal.timeout(95_000),
         data: submissionId
           ? { revision_id: revisionId, stage: session.stage, request_id: submissionId }
           : data,
@@ -415,12 +575,13 @@ export function Workspace({
         failure.status === 409 ||
         (failure.status ?? 0) >= 500;
       const current = mayHaveReachedServer
-        ? await request<Session>(sid, { access }).catch(() => null)
+        ? await request<Session>(sid, { access, signal: AbortSignal.timeout(9000) }).catch(() => null)
         : null;
+      if (mayHaveReachedServer && !current) setReconnecting(true);
       const matchedSubmission = Boolean(
         submissionId && current?.submission?.id === submissionId,
       );
-      const promptId = path === "/prompt" ? awaitingPrompt.current : null;
+      const promptId = path === "/prompt" ? pendingPrompt.current?.requestId : null;
       const matchedPrompt = Boolean(
         promptId && current?.turns.some((turn) => turn.request_id === promptId),
       );
@@ -454,15 +615,17 @@ export function Workspace({
   }
 
   function send() {
-    if (!disabled && draft.trim() && estimate?.budget?.can_send !== false)
-      void act("Generating proposal…", "/prompt", {
-        prompt: draft,
-        evidence_id: attached || null,
-        request_id: crypto.randomUUID(),
-      });
+    if (disabled || !draft.trim() || estimate?.budget?.can_send === false) return;
+    const saved = pendingPrompt.current;
+    const requestId = saved?.text === draft && saved?.revision === revisionId && saved?.evidence === attached
+      ? saved.requestId || crypto.randomUUID()
+      : crypto.randomUUID();
+    pendingPrompt.current = { stage: session.stage, text: draft, revision: revisionId, evidence: attached, requestId };
+    writeBrowser(draftKey, pendingPrompt.current);
+    void act("Generating proposal…", "/prompt", { prompt: draft, evidence_id: attached || null, request_id: requestId, revision_id: revisionId });
   }
 
-  const disabled = !!busy || session.busy || !active || timedOut;
+  const disabled = !!busy || session.busy || !active || timedOut || reconnecting;
   const runningLabel =
     busy ||
     (session.submission?.state === "working"
@@ -472,7 +635,8 @@ export function Workspace({
         : "");
   const debug = session.stage === "debug";
   const ext = session.challenge.language === "javascript" ? "js" : "py";
-  const allPassed = latest && latest.counts.passed === latest.counts.total;
+  const currentRun = latest?.revision_id === revisionId && latest?.stage === session.stage;
+  const allPassed = latest && (!active || currentRun) && latest.counts.passed === latest.counts.total;
 
   return (
     <div className="assessment" ref={workspace}>
@@ -546,6 +710,19 @@ export function Workspace({
         </div>
       </header>
       <ErrorBox error={error} />
+      {active && (timedOut || reconnecting) && (
+        <div className="phase-banner" role="status">
+          <Clock3 size={20} />
+          <div>
+            <strong>{timedOut ? "Time is up. Finalizing your assessment." : "Connection interrupted"}</strong>
+            <span>
+              {timedOut
+                ? "ProofLoop evaluates your last applied revision. Reconnect to see the receipt."
+                : "Your applied code is saved on the server. You can keep writing your prompt while we reconnect. The timer continues."}
+            </span>
+          </div>
+        </div>
+      )}
       {session.stage === "debug" && (
         <div className="phase-banner">
           <GitBranch size={20} />
@@ -562,12 +739,14 @@ export function Workspace({
         <div className="completion">
           <h2>
             {session.stage === "expired"
-              ? "Time is up"
+              ? session.completion_reason === "time_limit" ? "Submitted at the time limit" : "Time is up"
               : "Assessment submitted"}
           </h2>
-          <p>
-            Current score <strong>{format(session.score.total)} / 100</strong>
-          </p>
+          {session.evaluation_error ? (
+            <p role="status">{session.evaluation_error}</p>
+          ) : (
+            <p>Final score <strong>{format(session.score.total)} / 100</strong></p>
+          )}
           <ScoreTiles score={session.score} />
         </div>
       )}
@@ -721,7 +900,7 @@ export function Workspace({
                 </div>
                 <TestRows
                   rows={latest.cases}
-                  attach={active ? setAttached : undefined}
+                  attach={active && currentRun && !timedOut ? setAttached : undefined}
                   selected={attached}
                 />
               </>
@@ -835,7 +1014,7 @@ export function Workspace({
                       : "Ask for a change or a test…"
                   }
                   value={draft}
-                  readOnly={disabled}
+                  readOnly={!!busy || session.busy || timedOut}
                   maxLength={5000}
                   onChange={(e) => {
                     setPasteNotice(undefined);
@@ -850,9 +1029,12 @@ export function Workspace({
                     Paste blocked. Type your prompt here.
                   </p>
                 )}
+                {estimate?.guardrail && (
+                  <p className="composer-status" role="status">{estimate.guardrail}</p>
+                )}
                 <div>
                   <small>
-                    {estimate
+                    {estimate && !estimate.guardrail
                       ? "~" + format(estimate.context.compact) + " input tokens"
                       : "⌘ / Ctrl + Enter"}
                   </small>
@@ -888,20 +1070,10 @@ export function Workspace({
           close={() => setProposal(undefined)}
         >
           <p>{proposal.message}</p>
-          <DiffEditor
-            loading={<DoodleLoading label="Loading changes…" />}
-            height="350px"
-            theme="proofloop"
-            beforeMount={defineEditorTheme}
+          <CodeDiff
             language={session.challenge.language}
             original={proposal.stage === "debug" ? adapter : code}
             modified={proposal.code}
-            options={{
-              readOnly: true,
-              domReadOnly: true,
-              renderSideBySide: false,
-              minimap: { enabled: false },
-            }}
           />
           <div className="modal-actions">
             <button
@@ -933,20 +1105,10 @@ export function Workspace({
           <p>
             {time(snapshot.at)} / Saved revision compared with the current file
           </p>
-          <DiffEditor
-            loading={<DoodleLoading label="Loading changes…" />}
-            height="350px"
-            theme="proofloop"
-            beforeMount={defineEditorTheme}
+          <CodeDiff
             language={session.challenge.language}
             original={file === "adapter" ? snapshot.adapter : snapshot.code}
             modified={file === "adapter" ? adapter : code}
-            options={{
-              readOnly: true,
-              domReadOnly: true,
-              renderSideBySide: false,
-              minimap: { enabled: false },
-            }}
           />
         </Modal>
       )}
@@ -963,7 +1125,7 @@ export function Workspace({
             <p>
               {debug
                 ? "We’ll run the final debug tests and save your score."
-                : "A passing build opens the debug round. If any build test fails, the assessment ends and saves the points earned."}
+                : "We’ll grade this build and close the attempt. Use Check submission if you want to continue to the debug round."}
             </p>
           </div>
           <div className="modal-actions">

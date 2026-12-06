@@ -177,7 +177,7 @@ def message(kind, data):
         subject = "Your assessment window has ended" if ended else "Your assessment was submitted"
         tag, title = "Assessment update", subject
         reviewers = "training team" if data.get("training") else "assessment team"
-        intro = (f"Hi {name}, the time window for {assessment} has closed."
+        intro = (f"Hi {name}, time ran out on {assessment}. We saved your last applied revision for your {reviewers}."
                  if ended else f"Hi {name}, we received your submission for {assessment}. Your {reviewers} can now review it.")
         link, action = (origin + "/workspace", "Open your workspace") if data.get("account") else (None, None)
     elif kind == "evaluator_summary":
@@ -297,8 +297,7 @@ def summary_payload(job, data):
             counts["absent"] += 1
             continue
         record = json.loads(encoded)
-        operation = record.get("operation")
-        if record["stage"] in ("build", "debug") and operation and operation["until"] > time.time():
+        if record["stage"] in ("build", "debug") or ((record.get("operation") or {}).get("kind") == "submit"):
             return False
         counts["complete" if record["stage"] == "complete" else "expired"] += 1
     return {**data, "counts": counts}

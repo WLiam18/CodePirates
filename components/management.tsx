@@ -22,6 +22,7 @@ import {
   type ReviewedSession,
   type Summary,
   format,
+  json,
   languageName,
   request,
   requestWhenReady,
@@ -451,6 +452,11 @@ function reportSource(record: Summary): ReportSource {
   return record.report?.source ?? (record.synthetic ? "synthetic" : "practice");
 }
 
+function hasFinalScore(record: Summary) {
+  return !record.finalizing && !record.evaluation_error &&
+    (record.stage === "complete" || record.completion_reason === "time_limit");
+}
+
 export function Evaluate({
   workspace,
   initial,
@@ -488,7 +494,7 @@ export function Evaluate({
   const selected = group
     ? sourceRows.filter((row) => row.report?.group_id === group)
     : sourceRows;
-  const complete = selected.filter((row) => row.stage === "complete");
+  const complete = selected.filter(hasFinalScore);
   const average = complete.length
     ? complete.reduce((sum, r) => sum + r.score.total, 0) / complete.length
     : 0;
@@ -506,6 +512,36 @@ export function Evaluate({
     );
     return () => window.clearInterval(timer);
   }, [workspace, query]);
+
+  const openId = detail?.id;
+  const watchReview = detail && (detail.busy || detail.stage === "build" || detail.stage === "debug");
+  useEffect(() => {
+    if (!openId || !watchReview) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      request<ReviewedSession>("/evaluation/" + openId, {
+        workspace, signal: controller.signal,
+      }).then((next) => setDetail((current) =>
+        current?.id === next.id && (next.session_revision ?? 0) >= (current.session_revision ?? 0)
+          ? next : current,
+      )).catch(() => {});
+    }, 4500);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [openId, watchReview, workspace]);
+
+  async function retryEvaluation() {
+    if (!detail || detail.busy) return;
+    setError("");
+    try {
+      const next = await request<ReviewedSession>("/evaluation/" + detail.id + "/retry", { method: "POST", workspace });
+      setDetail((current) => current?.id === next.id ? next : current);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  }
 
   async function load(id: string) {
     setError("");
@@ -602,9 +638,19 @@ export function Evaluate({
       <ErrorBox error={error} />
       {detail ? (
         <>
+          {detail.finalizing ? (
+            <p className="phase-banner" role="status">Evaluating the saved revision. The scorecard will update when grading finishes.</p>
+          ) : detail.evaluation_error ? (
+            <div className="phase-banner" role="status">
+              <div><strong>Grading needs review</strong><span>{detail.evaluation_error}</span></div>
+              <button className="btn secondary small" onClick={retryEvaluation}>Retry grading</button>
+            </div>
+          ) : detail.completion_reason === "time_limit" ? (
+            <p className="phase-banner">Automatically submitted at the time limit{detail.ended_at ? " · " + time(detail.ended_at) : ""}.</p>
+          ) : null}
           <div className="review-score">
             <div>
-              <span>Total score</span>
+              <span>{hasFinalScore(detail) ? "Final score" : "Provisional score"}</span>
               <strong>
                 {format(detail.score.total)} <small>/ 100</small>
               </strong>
@@ -709,7 +755,7 @@ export function Evaluate({
                     <summary>
                       <GitBranch size={15} />
                       <strong>{event.type}</strong>
-                      <span>{time(event.at)}</span>
+                      <span>{time(event.observed_at ?? event.at)}{event.client_reported ? " · Browser reported" : ""}</span>
                     </summary>
                     {revision && (
                       <div className="event-body">
@@ -755,11 +801,22 @@ export function Evaluate({
                           ? "Build test breakdown"
                           : "Debug test breakdown"}
                       </strong>
+                      {detail.checkpoints[key === "build_results" ? "build" : "debug"] && (
+                        <span>Revision {detail.checkpoints[key === "build_results" ? "build" : "debug"]?.slice(0, 8)}</span>
+                      )}
                     </summary>
                     {detail[key].map((row) => (
                       <div className="event-body" key={row.id}>
                         {row.passed ? "✓" : "×"} {row.name}
                         {row.hidden ? " / hidden" : ""}
+                        {!row.passed && (
+                          <dl>
+                            <dt>Input</dt><dd><code>{json(row.args)}</code></dd>
+                            <dt>Expected</dt><dd><code>{json(row.expected)}</code></dd>
+                            <dt>{row.error ? "Error" : "Actual"}</dt>
+                            <dd><code>{row.error || json(row.actual)}</code></dd>
+                          </dl>
+                        )}
                       </div>
                     ))}
                   </details>
@@ -851,7 +908,7 @@ export function Evaluate({
                         </td>
                         <td>
                           <Pill tone={r.stage === "complete" ? "green" : ""}>
-                            {stageName(r.stage)}
+                            {r.finalizing ? "Grading" : r.evaluation_error ? "Needs review" : stageName(r.stage)}
                           </Pill>
                         </td>
                         <td>
