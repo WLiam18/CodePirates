@@ -54,7 +54,13 @@ def summary(record, evaluator=True):
     result = {"id": record["id"], "candidate": record["candidate"], "challenge": packed_challenge(record["challenge"]),
             "stage": record["stage"], "deadline": record["deadline"], "started": record["started"], "synthetic": record["synthetic"],
             "score": grading.score(record), "used": grading.tokens(record),
-            "turn_count": len(record["turns"])}
+            "turn_count": len(record["turns"]),
+            "ended_at": record.get("ended_at"), "completion_reason": record.get("completion_reason"),
+            "finalizing": bool(queued_submission(record)),
+            "evaluation_error": (record.get("last_submission") or {}).get("error") if record["stage"] in ("complete", "expired") else None}
+    if not evaluator and record["stage"] in ("build", "debug"):
+        result["score"] = grading.score({**record, "debug_results": [],
+                                         "build_results": record["build_results"] if record["stage"] == "debug" else []})
     if record.get("training_round"):
         result["training_round"] = record["training_round"]
     if evaluator:
@@ -65,12 +71,20 @@ def summary(record, evaluator=True):
     return result
 
 def view(record, evaluator=False):
-    fields = ("code", "adapter", "revisions", "published_runs", "events")
+    fields = ("code", "adapter", "revisions")
+    runs = record["published_runs"]
+    if not evaluator:
+        # Older attempts stored hidden-test counts in the public run envelope.
+        runs = [{**run, "counts": counts(run["cases"])} for run in runs]
+    expose_results = evaluator or record["stage"] in ("complete", "expired")
     result = {**summary(record, evaluator=evaluator), **{key: record[key] for key in fields},
+              "published_runs": runs, "session_revision": record.get("_revision", 0),
+              "events": sorted(record["events"] + store.integrity_events(record["id"]), key=lambda item: item["at"]),
               "busy": bool(active_operation(record)), "server_now": time.time(),
               "can_use_ai": bool(os.getenv("GROQ_API_KEY")), "model": intelligence.MODEL,
               "checkpoints": {name: record.get(name + "_revision") for name in ("build", "debug")},
-              "build_counts": counts(record["build_results"]), "debug_counts": counts(record["debug_results"])}
+              "build_counts": counts(record["build_results"] if expose_results or record["stage"] == "debug" else []),
+              "debug_counts": counts(record["debug_results"] if expose_results else [])}
     queued = queued_submission(record)
     if queued or record.get("last_submission"):
         result["submission"] = ({"id": queued["id"], "state": "working"}
@@ -102,19 +116,17 @@ def session(key, access, request):
     return expire(record)
 
 def expire(record):
-    if (record["stage"] in ("build", "debug") and time.time() >= record["deadline"]
-            and not active_operation(record)):
+    for _ in range(4):
+        if (record["stage"] not in ("build", "debug") or time.time() < record["deadline"]
+                or active_operation(record)):
+            break
         if "_revision" not in record:
             record = lookup("sessions", record["id"])
-            return expire(record)
-        record["stage"] = "expired"
-        record["operation"] = None
-        if not record.get("graded_rubric") or record.get("graded_turn_count", 0) < len(record["turns"]):
-            record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
-            record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
-        event(record, "Session expired")
-        if not store.save_session(record, notify_completion=True):
-            return expire(lookup("sessions", record["id"]))
+            continue
+        queue_submission(record, identifier(), final=True, automatic=True)
+        if store.save_session(record):
+            break
+        record = lookup("sessions", record["id"])
     return record
 
 def queued_submission(record):
@@ -126,14 +138,15 @@ def active_operation(record):
     return queued_submission(record) or (record["operation"] and record["operation"]["until"] > time.time())
 
 def writable(record):
-    if record["stage"] in ("complete", "expired"):
-        raise HTTPException(409, "This session has ended.")
+    if record["stage"] in ("complete", "expired") or time.time() >= record["deadline"]:
+        raise HTTPException(409, "The assessment has ended. Your last applied revision is saved.")
     if active_operation(record):
         raise HTTPException(409, "Another operation is in progress.")
 
 def lock(record, kind):
     writable(record)
-    record["operation"] = {"id": identifier(), "kind": kind, "until": time.time() + 240}
+    record["operation"] = {"id": identifier(), "kind": kind,
+                           "until": time.time() + (95 if kind in ("prompt", "run") else 240)}
     save(record)
 
 def clear(record):
@@ -198,9 +211,12 @@ class Prompt(BaseModel):
     prompt: str = Field(min_length=1, max_length=5000)
     evidence_id: str | None = Field(default=None, max_length=60)
     request_id: str = Field(default="", max_length=64)
+    revision_id: str | None = Field(default=None, max_length=64)
 
 class Integrity(BaseModel):
-    type: Literal["Tab switched", "Paste detected", "Paste blocked"]
+    type: Literal["Tab switched", "Paste detected", "Paste blocked", "Connection lost", "Connection restored"]
+    id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
+    observed_at: float | None = Field(default=None, allow_inf_nan=False)
 
 class Notes(BaseModel):
     note: str = Field(max_length=3000)
@@ -216,10 +232,12 @@ async def lifespan(app):
     app.state.race_updates = RaceUpdates()
     race_relay = asyncio.create_task(app.state.race_updates.relay(store.DATABASE_URL))
     mail_worker = asyncio.create_task(notifications.worker()) if notifications.mail_mode() != "disabled" else None
+    assessment_workers = ([asyncio.create_task(assessment_worker(kind)) for kind in ("deadline", "submission")]
+                          if os.getenv("PROOFLOOP_ASSESSMENT_WORKER") != "0" else [])
     try:
         yield
     finally:
-        workers = [task for task in (race_relay, mail_worker) if task is not None]
+        workers = [*assessment_workers, *(task for task in (race_relay, mail_worker) if task is not None)]
         for task in workers:
             task.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
@@ -264,7 +282,7 @@ def dispatch_notifications(request: Request, readiness: bool = False):
     if readiness:
         return {"database": "postgres" if store.DATABASE_URL else "sqlite", "connections": store.DATABASE_STARTUP,
                 "email_mode": notifications.mail_mode()}
-    return {"processed": notifications.drain()}
+    return {"deadlines_queued": process_due_assessments("deadline"), "processed": notifications.drain()}
 
 @app.get("/v1/challenges")
 def challenges():
@@ -352,13 +370,13 @@ def require_saved_source(record, payload):
 
 @app.post("/v1/sessions/{key}/integrity", status_code=204)
 def integrity(key: str, payload: Integrity, request: Request, access: CandidateKey = None):
-    for _ in range(3):
-        record = session(key, access, request)
-        if len(record["events"]) >= 500 or record["stage"] not in ("build", "debug") or active_operation(record):
-            break
-        event(record, payload.type)
-        if store.save_session(record):
-            break
+    record = session(key, access, request)
+    now = time.time()
+    if payload.observed_at is not None:
+        if record["started"] - 5 <= payload.observed_at <= min(now + 5, record["ended_at"] if record.get("ended_at") else record["deadline"]):
+            store.record_integrity(key, payload.id or identifier(), payload.type, now, payload.observed_at)
+    elif record["stage"] in ("build", "debug") and now < record["deadline"]:
+        store.record_integrity(key, payload.id or identifier(), payload.type, now, None)
     return Response(status_code=204)
 
 def public_results(rows):
@@ -367,19 +385,25 @@ def public_results(rows):
 def selected_evidence(record, evidence_id):
     if not evidence_id:
         return []
+    revision_id = record["revisions"][-1]["id"]
     for run in reversed(record["published_runs"]):
-        if run["stage"] != record["stage"]:
+        if run["stage"] != record["stage"] or run["revision_id"] != revision_id:
             continue
         for row in run["cases"]:
             if row["id"] == evidence_id and not row["passed"]:
                 return [{**{key: row[key] for key in ("id", "name", "args", "expected", "actual", "error")},
                          "run_id": run["id"], "revision_id": run["revision_id"]}]
+        break
     return []
 
 @app.post("/v1/sessions/{key}/estimate")
 def estimate(key: str, payload: Prompt, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
-    _, receipt, _ = intelligence.context(record, payload.prompt, selected_evidence(record, payload.evidence_id))
+    evidence = selected_evidence(record, payload.evidence_id)
+    guardrail = intelligence.prompt_guardrail(record, payload.prompt, evidence)
+    if guardrail:
+        return {"context": {"compact": 0}, "hint": guardrail, "guardrail": guardrail, "budget": {"can_send": False}}
+    _, receipt, _ = intelligence.context(record, payload.prompt, evidence)
     quote = intelligence.budget_quote(record, receipt, grading.tokens(record))
     return {"context": {"compact": receipt["compact"]}, "hint": intelligence.prompt_hint(record, payload.prompt),
             "budget": {"can_send": quote["can_send"]}}
@@ -390,9 +414,18 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     if payload.request_id and any(turn.get("request_id") == payload.request_id for turn in record["turns"]):
         return view(record)
     writable(record)
+    if payload.revision_id and payload.revision_id != record["revisions"][-1]["id"]:
+        raise HTTPException(409, "The applied revision changed. Review the current file before sending.")
     if not payload.prompt.strip():
         raise HTTPException(422, "Enter a prompt.")
     evidence = selected_evidence(record, payload.evidence_id)
+    if payload.evidence_id and not evidence:
+        raise HTTPException(409, "Run tests on the current revision and attach a current failure.")
+    if guidance := intelligence.prompt_guardrail(record, payload.prompt, evidence):
+        if sum(item["type"] == "Prompt needs more detail" for item in record["events"]) < 50:
+            event(record, "Prompt needs more detail")
+            save(record)
+        raise HTTPException(422, guidance)
     messages, comparison, _ = intelligence.context(record, payload.prompt, evidence)
     quote = intelligence.budget_quote(record, comparison, grading.tokens(record))
     if not quote["can_send"]:
@@ -408,6 +441,8 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
         raise
     if record["stage"] == "debug" and len(code) > 4000:
         message, code = "The proposed adapter exceeded the file limit. Ask for a smaller repair.", ""
+    if usage["input"] + usage["output"] > quote["remaining"]:
+        message, code = "Actual provider usage reached the token budget. The proposal could not be applied.", ""
     turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,
             "message": message, "code": code, "model": intelligence.MODEL, "usage": usage, "context": comparison,
             "evidence": evidence, "revision_id": record["revisions"][-1]["id"], "stage": record["stage"]}
@@ -416,11 +451,13 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     record["operation"] = None
     event(record, "AI response received", turn_id=turn["id"], revision_id=turn["revision_id"])
     save(record)
-    return view(record)
+    return view(expire(record))
 
 @app.post("/v1/sessions/{key}/apply/{turn_id}")
 def apply(key: str, turn_id: str, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
+    if any(item.get("turn_id") == turn_id and item["type"] == "Proposal applied" for item in record["events"]):
+        return view(record)
     writable(record)
     turn = next((turn for turn in record["turns"] if turn["id"] == turn_id), None)
     if not turn or not turn["code"] or intelligence.turn_stage(turn) != record["stage"]:
@@ -440,8 +477,9 @@ def run_suite(record, cases, adapter=None):
         raise HTTPException(503, str(error)) from error
 
 def log_run(record, rows, label):
-    run = {"id": identifier(), "at": time.time(), "stage": record["stage"], "label": label, "cases": public_results(rows),
-           "counts": counts(rows), "revision_id": record["revisions"][-1]["id"]}
+    public = public_results(rows)
+    run = {"id": identifier(), "at": time.time(), "stage": record["stage"], "label": label, "cases": public,
+           "counts": counts(public), "revision_id": record["revisions"][-1]["id"]}
     record["published_runs"].append(run)
     event(record, label, run_id=run["id"], revision_id=run["revision_id"])
 
@@ -457,16 +495,17 @@ def run(key: str, request: Request, access: CandidateKey = None):
         raise
     record["operation"] = None
     save(record)
-    return view(record)
+    return view(expire(record))
 
-def grade_submission(record, final):
+def grade_submission(record, final, automatic=False):
     cases = record["challenge"]["cases"]
     if record["stage"] == "build":
         results = run_suite(record, cases)
         log_run(record, results, "Build submitted")
         record["build_results"] = results
         record["build_revision"] = record["revisions"][-1]["id"]
-        if all(row["passed"] for row in results):
+        automatic = automatic or (not final and time.time() >= record["deadline"])
+        if not final and not automatic and all(row["passed"] for row in results):
             public_debug = [row for row in cases if row["debug"] and not row["hidden"]]
             adapter = runner.mutated_adapter(record["challenge"])
             reproduction = run_suite(record, public_debug, adapter)
@@ -476,24 +515,64 @@ def grade_submission(record, final):
                             else 'return {"result": result}')
                 adapter = runner.mutated_adapter({**record["challenge"], "regression": fallback})
                 reproduction = run_suite(record, public_debug, adapter)
-            record["adapter"] = adapter
-            record["stage"] = "debug"
-            new_revision = revision(record, "Injected regression")
-            event(record, "Regression injected", revision_id=new_revision)
-            log_run(record, reproduction, "Regression reproduced")
-        elif final:
-            record["stage"] = "complete"
+            automatic = time.time() >= record["deadline"]
+            if not automatic:
+                record["adapter"] = adapter
+                record["stage"] = "debug"
+                new_revision = revision(record, "Injected regression")
+                event(record, "Regression injected", revision_id=new_revision)
+                log_run(record, reproduction, "Regression reproduced")
+        if final or automatic:
+            record["stage"] = "expired" if automatic else "complete"
     else:
         results = run_suite(record, [row for row in cases if row["debug"]])
         log_run(record, results, "Debug submitted")
         record["debug_results"] = results
         record["debug_revision"] = record["revisions"][-1]["id"]
-        if all(row["passed"] for row in results) or final:
-            record["stage"] = "complete"
-    if record["stage"] == "complete":
-        record["graded_rubric"], record["laya_status"] = grading.rubric_score(record)
+        automatic = automatic or (not final and time.time() >= record["deadline"])
+        if all(row["passed"] for row in results) or final or automatic:
+            record["stage"] = "expired" if automatic else "complete"
+    if record["stage"] in ("complete", "expired"):
+        adjudicated = {row["id"]: row for row in record.get("graded_rubric", []) if row["source"] == "Evaluator"}
+        rubric, record["laya_status"] = grading.rubric_score(record)
+        record["graded_rubric"] = [adjudicated.get(row["id"], row) for row in rubric]
         record["graded_turn_count"] = len(record["turns"])
-        event(record, "Assessment completed")
+        record["ended_at"] = record["deadline"] if automatic else time.time()
+        record["completion_reason"] = "time_limit" if automatic else "submitted"
+        event(record, "Deadline submission evaluated" if automatic else "Assessment completed")
+
+
+def queue_submission(record, request_id, final, automatic=False):
+    revision_id = record["revisions"][-1]["id"]
+    record["operation"] = {"id": request_id, "kind": "submit", "final": final, "automatic": automatic,
+                           "revision_id": revision_id, "until": 0, "worker": None, "attempts": 0}
+    event(record, "Deadline submission saved" if automatic else "Submission received", revision_id=revision_id)
+
+
+def process_due_assessments(kind):
+    keys = store.due_assessments(kind, time.time(), limit=1 if kind == "submission" else 12)
+    for key in keys:
+        try:
+            record = store.get("sessions", key)
+            if record is None:
+                continue
+            if kind == "deadline":
+                expire(record)
+            elif operation := queued_submission(record):
+                process_submission(key, operation["id"])
+        except Exception:
+            logger.exception("Could not process a due assessment.")
+    return len(keys)
+
+
+async def assessment_worker(kind):
+    while True:
+        try:
+            await asyncio.sleep(2)
+            await asyncio.to_thread(process_due_assessments, kind)
+        except Exception:
+            logger.exception("Assessment worker will retry.")
+            await asyncio.sleep(10)
 
 def schedule_submission(tasks, record):
     operation = queued_submission(record)
@@ -515,6 +594,7 @@ def refresh_submission_lease(key, owner, stop):
 
 
 def complete_submission(current, request_id, result=None, error=None):
+    automatic = bool(queued_submission(current).get("automatic"))
     outcome = {"id": request_id, "state": "failed" if error else "done"}
     if error:
         outcome["error"] = error
@@ -523,7 +603,16 @@ def complete_submission(current, request_id, result=None, error=None):
     record["last_submission"] = outcome
     record.setdefault("submission_receipts", []).append(request_id)
     record["operation"] = None
-    store.save_session(record, notify_completion=record["stage"] == "complete")
+    if error and automatic:
+        record["evaluation_stage"] = current.get("evaluation_stage", current["stage"])
+        record["stage"] = "expired"
+        record["ended_at"] = record["deadline"]
+        record["completion_reason"] = "time_limit"
+        record["graded_rubric"], _ = grading.rubric_score(record, use_laya=False)
+        record["laya_status"] = "review-required" if record["turns"] else "no-prompts"
+        record["graded_turn_count"] = len(record["turns"])
+        event(record, "Deadline evaluation needs review", revision_id=current["revisions"][-1]["id"])
+    store.save_session(record, notify_completion=record["stage"] in ("complete", "expired"))
 
 
 def process_submission(key, request_id):
@@ -532,7 +621,10 @@ def process_submission(key, request_id):
     if not operation or operation["id"] != request_id or operation["until"] > time.time():
         return
     if operation["attempts"] >= SUBMISSION_MAX_TRIES:
-        complete_submission(record, request_id, error="Evaluation interrupted. Your revision is saved. Try submitting again.")
+        complete_submission(record, request_id, error=(
+            "The deadline revision is saved. An evaluator can retry grading."
+            if operation.get("automatic") else "Evaluation interrupted. Your revision is saved. Try submitting again."
+        ))
         return
     worker = identifier()
     operation.update(worker=worker, until=time.time() + SUBMISSION_LEASE, attempts=operation["attempts"] + 1)
@@ -544,7 +636,9 @@ def process_submission(key, request_id):
     error = None
     retry = False
     try:
-        grade_submission(record, operation["final"])
+        if operation.get("automatic") and record["stage"] == "expired":
+            record["stage"] = record["evaluation_stage"]
+        grade_submission(record, operation["final"], operation.get("automatic", False))
     except HTTPException as failure:
         error = "The test runner couldn’t finish. Your revision is saved. Try submitting again."
         retry = failure.status_code == 503 and operation["attempts"] < 2
@@ -562,6 +656,8 @@ def process_submission(key, request_id):
         current_operation.update(worker=None, until=time.time() + 3)
         store.save_session(current)
     else:
+        if error and current_operation.get("automatic"):
+            error = "The deadline revision is saved. The test runner could not finish grading it. An evaluator can review the saved work."
         complete_submission(current, request_id, result=None if error else record, error=error)
 
 
@@ -577,7 +673,7 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
             clear(record)
             raise
         record["operation"] = None
-        save(record, notify_completion=record["stage"] == "complete")
+        save(record, notify_completion=record["stage"] in ("complete", "expired"))
         return view(record)
 
     for _ in range(4):
@@ -592,8 +688,7 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
         if payload.revision_id is not None and payload.revision_id != record["revisions"][-1]["id"]:
             raise HTTPException(409, "The applied revision has changed. Review the current code and submit again.")
         require_saved_source(record, payload)
-        record["operation"] = {"id": payload.request_id, "kind": "submit", "final": final,
-                               "until": 0, "worker": None, "attempts": 0}
+        queue_submission(record, payload.request_id, final)
         if store.save_session(record):
             schedule_submission(tasks, record)
             return view(record)
@@ -622,6 +717,19 @@ def download(request: Request, key: AdminKey = None, drive_id: str | None = None
 @app.get("/v1/evaluation/{session_id}")
 def review(session_id: str, request: Request, tasks: BackgroundTasks, key: AdminKey = None):
     record = review_record(request, key, session_id)
+    schedule_submission(tasks, record)
+    return view(record, evaluator=True)
+
+
+@app.post("/v1/evaluation/{session_id}/retry")
+def retry_evaluation(session_id: str, request: Request, tasks: BackgroundTasks, key: AdminKey = None):
+    record = review_record(request, key, session_id)
+    if (record["stage"] != "expired" or not record.get("evaluation_stage") or active_operation(record)
+            or (record.get("last_submission") or {}).get("state") != "failed"):
+        raise HTTPException(409, "This assessment has no failed deadline evaluation to retry.")
+    queue_submission(record, identifier(), final=True, automatic=True)
+    event(record, "Evaluator retried deadline grading", revision_id=record["revisions"][-1]["id"])
+    save(record)
     schedule_submission(tasks, record)
     return view(record, evaluator=True)
 

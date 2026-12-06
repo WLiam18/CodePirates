@@ -93,6 +93,8 @@ export type SessionEvent = {
   revision_id?: string;
   turn_id?: string;
   run_id?: string;
+  client_reported?: boolean;
+  observed_at?: number | null;
 };
 export type Counts = { passed: number; total: number };
 export type Run = {
@@ -127,6 +129,10 @@ export type Summary = {
   saved: number;
   turn_count: number;
   token_metrics?: TokenMetrics;
+  ended_at?: number | null;
+  completion_reason?: "time_limit" | "submitted" | null;
+  finalizing?: boolean;
+  evaluation_error?: string | null;
   report?: {
     source: ReportSource;
     group_id?: string;
@@ -141,6 +147,7 @@ export type Session = Omit<Summary, "saved" | "token_metrics"> & {
   model: string;
   busy: boolean;
   server_now?: number;
+  session_revision?: number;
   submission?: {
     id: string;
     state: "working" | "done" | "failed";
@@ -191,6 +198,7 @@ export const roleLabel = {
 export type Estimate = {
   context: Pick<Context, "compact">;
   hint: string;
+  guardrail?: string;
   budget?: {
     can_send: boolean;
   };
@@ -210,7 +218,7 @@ export const stageName = (stage: string) =>
     build: "Build phase",
     debug: "Debug phase",
     complete: "Completed",
-    expired: "Expired",
+    expired: "Timed out",
   })[stage] ?? stage;
 export const languageName = (language: string) =>
   language === "javascript" ? "JavaScript" : "Python";

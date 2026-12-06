@@ -110,6 +110,21 @@ def initialize():
             connection.execute("SELECT pg_advisory_xact_lock(368604941)")
         connection.execute("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS assessment_jobs (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL, available_at DOUBLE PRECISION NOT NULL
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS assessment_jobs_due ON assessment_jobs (kind, available_at)")
+        connection.execute("""CREATE TABLE IF NOT EXISTS assessment_integrity (
+            session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE, id TEXT NOT NULL,
+            label TEXT NOT NULL, received_at DOUBLE PRECISION NOT NULL, observed_at DOUBLE PRECISION,
+            PRIMARY KEY (session_id, id)
+        )""")
+        connection.execute("CREATE TABLE IF NOT EXISTS application_imports (id TEXT PRIMARY KEY)")
+        if DATABASE_URL:
+            connection.execute("ALTER TABLE assessment_jobs ENABLE ROW LEVEL SECURITY")
+            connection.execute("ALTER TABLE assessment_integrity ENABLE ROW LEVEL SECURITY")
+            connection.execute("GRANT SELECT (kind, available_at) ON assessment_jobs TO postgres")
         connection.execute("CREATE TABLE IF NOT EXISTS race_rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS circuit_settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
@@ -197,6 +212,12 @@ def initialize():
         if DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1":
             connection.execute("GRANT SELECT (status, available_at, claim_until) ON email_outbox TO postgres")
         import_legacy_sqlite(connection)
+        if connection.execute("""
+            INSERT INTO application_imports VALUES ('assessment-jobs-v1') ON CONFLICT DO NOTHING RETURNING id
+        """).fetchone():
+            stage = "data::jsonb ->> 'stage'" if DATABASE_URL else "json_extract(data, '$.stage')"
+            for (data,) in connection.execute(f"SELECT data FROM sessions WHERE {stage} IN ('build', 'debug')"):
+                index_assessment_job(connection, json.loads(data))
         connection.execute("INSERT INTO circuit_settings (id, data) VALUES (1, '{}') ON CONFLICT DO NOTHING")
         for challenge in TEMPLATES:
             practice = json.dumps({**challenge, "published": True})
@@ -271,6 +292,48 @@ def create_session(record):
 def insert_session(connection, record):
     connection.execute(sql("INSERT INTO sessions (id, data) VALUES (?, ?)"),
                        (record["id"], json.dumps(record)))
+    index_assessment_job(connection, record)
+
+
+def index_assessment_job(connection, record):
+    operation = record.get("operation") or {}
+    queued = operation.get("kind") == "submit" and "final" in operation
+    if not record["synthetic"] and (queued or record["stage"] in ("build", "debug")):
+        kind = "submission" if queued else "deadline"
+        due = operation["until"] if queued else max(record["deadline"], operation.get("until", 0))
+        connection.execute(sql("""
+            INSERT INTO assessment_jobs (session_id, kind, available_at) VALUES (?, ?, ?)
+            ON CONFLICT (session_id) DO UPDATE SET kind = excluded.kind, available_at = excluded.available_at
+        """), (record["id"], kind, due))
+    else:
+        connection.execute(sql("DELETE FROM assessment_jobs WHERE session_id = ?"), (record["id"],))
+
+
+def due_assessments(kind, now, limit=12):
+    with db() as connection:
+        return [row[0] for row in connection.execute(sql("""
+            SELECT session_id FROM assessment_jobs WHERE kind = ? AND available_at <= ?
+            ORDER BY available_at, session_id LIMIT ?
+        """), (kind, now, limit))]
+
+
+def record_integrity(session_id, event_id, label, received_at, observed_at):
+    with db() as connection:
+        connection.execute(sql("""
+            INSERT INTO assessment_integrity (session_id, id, label, received_at, observed_at)
+            SELECT ?, ?, ?, ?, ? WHERE
+                (SELECT count(*) FROM assessment_integrity WHERE session_id = ?) < 500
+            ON CONFLICT DO NOTHING
+        """), (session_id, event_id, label, received_at, observed_at, session_id))
+
+
+def integrity_events(session_id):
+    with db() as connection:
+        return [{"type": label, "at": received_at, "client_reported": True,
+                 "observed_at": observed_at} for label, received_at, observed_at in connection.execute(sql("""
+            SELECT label, received_at, observed_at FROM assessment_integrity
+            WHERE session_id = ? ORDER BY received_at, id
+        """), (session_id,))]
 
 def evaluation_records(workspace_id, drive_id=None, source=None, group_id=None):
     query = """
@@ -328,14 +391,14 @@ def create_candidate_attempt(record, workspace_id, user_id):
         # Lock the account while checking for a resumable attempt and inserting its replacement.
         connection.execute(sql("UPDATE users SET name = name WHERE id = ?"), (user_id,))
         rows = connection.execute(sql("""
-            SELECT s.data FROM candidate_attempts a JOIN sessions s ON s.id = a.session_id WHERE a.user_id = ?
+            SELECT s.data, s.revision FROM candidate_attempts a JOIN sessions s ON s.id = a.session_id WHERE a.user_id = ?
         """), (user_id,))
-        for (data,) in rows:
+        for data, revision in rows:
             existing = json.loads(data)
             if (not existing.get("training_round") and existing["challenge"]["id"] == record["challenge"]["id"]
                     and existing["stage"] in ("build", "debug")
                     and existing["deadline"] > record["started"]):
-                return existing
+                return {**existing, "_revision": revision}
         insert_session(connection, record)
         connection.execute(sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, '')"),
                            (record["id"], workspace_id))
@@ -360,9 +423,11 @@ def save_session(record, notify_completion=False):
     with db() as connection:
         changed = connection.execute(sql("UPDATE sessions SET data = ?, revision = revision + 1 WHERE id = ? AND revision = ?"),
                                      (json.dumps(payload), record["id"], revision)).rowcount
-        if changed and notify_completion:
-            from .notifications import assessment_finished
-            assessment_finished(connection, record)
+        if changed:
+            index_assessment_job(connection, record)
+            if notify_completion:
+                from .notifications import assessment_finished
+                assessment_finished(connection, record)
     if changed:
         record["_revision"] += 1
     return bool(changed)

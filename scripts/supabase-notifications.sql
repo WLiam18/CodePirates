@@ -17,11 +17,14 @@ SELECT cron.schedule(
   CROSS JOIN vault.decrypted_secrets AS auth
   WHERE origin.name = 'proofloop_app_origin'
     AND auth.name = 'proofloop_cron_secret'
-    AND EXISTS (
+    AND (EXISTS (
       SELECT 1 FROM proofloop.email_outbox
       WHERE status = 'pending'
         AND available_at <= extract(epoch FROM now())::bigint
         AND claim_until <= extract(epoch FROM now())::bigint
-    );
+    ) OR EXISTS (
+      SELECT 1 FROM proofloop.assessment_jobs
+      WHERE available_at <= extract(epoch FROM now())
+    ));
   $job$
 );

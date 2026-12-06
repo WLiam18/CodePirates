@@ -91,6 +91,7 @@ export default function Page() {
   const [mobile, setMobile] = useState(false);
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [restoring, setRestoring] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [drive, setDrive] = useState(false);
   const [accountSession, setAccountSession] = useState(false);
@@ -184,6 +185,7 @@ export default function Page() {
         if (disposed) return;
         setCredentials(credentials);
         setSession(result);
+        setRestoring(false);
         setOnline(true);
         setPage("candidate");
         if (invited) setLoading(false);
@@ -197,27 +199,39 @@ export default function Page() {
           location.replace(signInPath(attemptPath("account", accountAttempt)));
           return;
         }
-        if (
-          failure instanceof RequestError &&
-          failure.retryAfter > 0 &&
-          attempt < 24
-        ) {
+        if (!(failure instanceof RequestError) || (failure.status ?? 0) >= 500 || failure.status === 429) {
+          setRestoring(true);
           resumeRetry = setTimeout(
             () => void restore(attempt + 1),
-            failure.retryAfter * 1000,
+            failure instanceof RequestError && failure.retryAfter
+              ? failure.retryAfter * 1000
+              : Math.min(12000, 1800 * (attempt + 1)),
           );
           return;
         }
+        setRestoring(false);
         if (invited) {
           setError((failure as Error).message);
           setLoading(false);
         }
       }
     }
-    if (accountAttempt || resume) void restore();
+    function resumeOnline() {
+      if (resumeRetry) {
+        clearTimeout(resumeRetry);
+        resumeRetry = undefined;
+        void restore();
+      }
+    }
+    window.addEventListener("online", resumeOnline);
+    if (accountAttempt || resume) {
+      setLoading(true);
+      void restore();
+    }
     else if (invited) setLoading(false);
     return () => {
       disposed = true;
+      window.removeEventListener("online", resumeOnline);
       if (retry) clearTimeout(retry);
       if (resumeRetry) clearTimeout(resumeRetry);
     };
@@ -385,11 +399,11 @@ export default function Page() {
                 update={setSession}
                 provider={settings}
               />
-            ) : drive ? (
+            ) : drive || restoring ? (
               <div className="page-heading">
                 <h1>Assessment workspace</h1>
                 {loading ? (
-                  <DoodleLoading label="Opening your assessment…" />
+                  <DoodleLoading label={restoring ? "Waiting for a connection to restore your assessment…" : "Opening your assessment…"} />
                 ) : (
                   <Link
                     href={
