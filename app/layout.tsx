@@ -13,6 +13,10 @@ export const metadata: Metadata = {
   title: "ProofLoop — Assessment Studio",
   description:
     "AI-assisted coding assessments with an evidence trail and live token budgets.",
+  icons: {
+    icon: { url: "/proofloop-icon.png", type: "image/png", sizes: "32x32" },
+    apple: { url: "/apple-touch-icon.png", sizes: "180x180" },
+  },
 };
 
 export default function RootLayout({
