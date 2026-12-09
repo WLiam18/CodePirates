@@ -120,11 +120,18 @@ def initialize():
             label TEXT NOT NULL, received_at DOUBLE PRECISION NOT NULL, observed_at DOUBLE PRECISION,
             PRIMARY KEY (session_id, id)
         )""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS assessment_incident_images (
+            session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE, id TEXT NOT NULL,
+            jpeg TEXT NOT NULL, expires_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (session_id, id)
+        )""")
+        connection.execute("CREATE INDEX IF NOT EXISTS assessment_images_expiry ON assessment_incident_images (expires_at)")
         connection.execute("CREATE TABLE IF NOT EXISTS application_imports (id TEXT PRIMARY KEY)")
         if DATABASE_URL:
             connection.execute("ALTER TABLE assessment_jobs ENABLE ROW LEVEL SECURITY")
             connection.execute("ALTER TABLE assessment_integrity ENABLE ROW LEVEL SECURITY")
+            connection.execute("ALTER TABLE assessment_incident_images ENABLE ROW LEVEL SECURITY")
             connection.execute("GRANT SELECT (kind, available_at) ON assessment_jobs TO postgres")
+            connection.execute("GRANT DELETE, SELECT (expires_at) ON assessment_incident_images TO postgres")
         connection.execute("CREATE TABLE IF NOT EXISTS race_rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
         connection.execute("CREATE TABLE IF NOT EXISTS circuit_settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
@@ -395,9 +402,12 @@ def create_candidate_attempt(record, workspace_id, user_id):
         """), (user_id,))
         for data, revision in rows:
             existing = json.loads(data)
-            if (not existing.get("training_round") and existing["challenge"]["id"] == record["challenge"]["id"]
-                    and existing["stage"] in ("build", "debug")
-                    and existing["deadline"] > record["started"]):
+            same_challenge = (not existing.get("training_round") and
+                              existing["challenge"]["id"] == record["challenge"]["id"])
+            disqualified = (existing["stage"] == "disqualified" and
+                            existing["challenge"]["version"] == record["challenge"]["version"])
+            active = existing["stage"] in ("setup", "build", "debug") and existing["deadline"] > record["started"]
+            if same_challenge and (active or disqualified):
                 return {**existing, "_revision": revision}
         insert_session(connection, record)
         connection.execute(sql("INSERT INTO session_workspaces (session_id, workspace_id, drive_id) VALUES (?, ?, '')"),
@@ -417,7 +427,7 @@ def write_workspace_challenge(workspace_id, record):
         connection.execute(sql("INSERT INTO workspace_challenges (workspace_id, id, data) VALUES (?, ?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET data = excluded.data"),
                            (workspace_id, record["id"], json.dumps(record)))
 
-def save_session(record, notify_completion=False):
+def save_session(record, notify_completion=False, incident_image=None):
     revision = record["_revision"]
     payload = {key: value for key, value in record.items() if key != "_revision"}
     with db() as connection:
@@ -425,9 +435,24 @@ def save_session(record, notify_completion=False):
                                      (json.dumps(payload), record["id"], revision)).rowcount
         if changed:
             index_assessment_job(connection, record)
+            if incident_image:
+                connection.execute(sql("""INSERT INTO assessment_incident_images
+                    (session_id, id, jpeg, expires_at) VALUES (?, ?, ?, ?)"""), (record["id"], *incident_image))
             if notify_completion:
                 from .notifications import assessment_finished
                 assessment_finished(connection, record)
     if changed:
         record["_revision"] += 1
     return bool(changed)
+
+
+def incident_image(session_id, incident_id, now):
+    with db() as connection:
+        row = connection.execute(sql("""SELECT jpeg FROM assessment_incident_images
+            WHERE session_id = ? AND id = ? AND expires_at > ?"""), (session_id, incident_id, now)).fetchone()
+    return row[0] if row else None
+
+
+def purge_incident_images(now):
+    with db() as connection:
+        connection.execute(sql("DELETE FROM assessment_incident_images WHERE expires_at <= ?"), (now,))

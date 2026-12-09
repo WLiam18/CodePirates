@@ -95,6 +95,20 @@ export type SessionEvent = {
   run_id?: string;
   client_reported?: boolean;
   observed_at?: number | null;
+  incident_id?: string;
+  counted?: boolean;
+  has_image?: boolean;
+  characters?: number;
+  milliseconds?: number;
+};
+export type ProctorStatus = {
+  state: "setup" | "active" | "paused" | "disqualified";
+  exits: number;
+  flags: number;
+  return_limit: number;
+  flag_limit: number;
+  reason?: string | null;
+  retention_days: number;
 };
 export type Counts = { passed: number; total: number };
 export type Run = {
@@ -130,7 +144,8 @@ export type Summary = {
   turn_count: number;
   token_metrics?: TokenMetrics;
   ended_at?: number | null;
-  completion_reason?: "time_limit" | "submitted" | null;
+  completion_reason?: "time_limit" | "submitted" | "not_started" | "integrity_limit" | null;
+  proctor?: ProctorStatus;
   finalizing?: boolean;
   evaluation_error?: string | null;
   report?: {
@@ -219,6 +234,8 @@ export const stageName = (stage: string) =>
     debug: "Debug phase",
     complete: "Completed",
     expired: "Timed out",
+    setup: "System check",
+    disqualified: "Disqualified",
   })[stage] ?? stage;
 export const languageName = (language: string) =>
   language === "javascript" ? "JavaScript" : "Python";
@@ -243,10 +260,13 @@ export async function request<T>(
     groq?: string;
     race?: string;
     signal?: AbortSignal;
+    proctor?: string;
+    keepalive?: boolean;
   },
 ) {
   const headers = new Headers();
   if (options?.access) headers.set("X-Session-Key", options.access);
+  if (options?.proctor) headers.set("X-ProofLoop-Proctor", options.proctor);
   if (options?.workspace) headers.set("X-Workspace-Key", options.workspace);
   if (options?.groq) headers.set("X-Groq-Key", options.groq);
   if (options?.race) headers.set("X-Race-Token", options.race);
@@ -257,6 +277,7 @@ export async function request<T>(
     method: options?.method,
     headers,
     signal: options?.signal,
+    keepalive: options?.keepalive,
     body:
       options?.data === undefined
         ? undefined

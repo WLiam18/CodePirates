@@ -1,0 +1,150 @@
+.proctor-check,
+.proctor-strip,
+.integrity-report {
+  display: grid;
+  align-items: start;
+  gap: 22px;
+  border: 1px solid #e2dfef;
+  border-radius: 14px;
+  background: #f8f7fd;
+  color: #25223d;
+}
+
+.proctor-check {
+  grid-template-columns: minmax(220px, 340px) minmax(0, 1fr);
+  width: min(100%, 960px);
+  padding: clamp(16px, 4vw, 36px);
+  margin: 20px auto 32px;
+}
+
+.proctor-strip {
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.proctor-camera {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 11px;
+  background: #22203b;
+  color: #e4fb9d;
+}
+.proctor-camera video,
+.proctor-camera .proctor-frame {
+  position: absolute;
+}
+.proctor-camera video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+.proctor-camera > svg {
+  position: relative;
+}
+.proctor-frame {
+  inset: 16% 24% 13%;
+  border: 1px dashed rgb(228 251 157 / 82%);
+  border-radius: 48%;
+  pointer-events: none;
+}
+.proctor-strip .proctor-frame {
+  display: none;
+}
+
+.proctor-detail h1 {
+  margin: 8px 0 12px;
+  font: 600 clamp(26px, 4vw, 38px)/1.05 var(--font-display);
+  letter-spacing: -0.045em;
+}
+.proctor-detail p {
+  margin: 0 0 12px;
+}
+.proctor-eyebrow,
+.proctor-detail > strong,
+.proctor-actions,
+.proctor-checks,
+.proctor-checks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.proctor-eyebrow,
+.proctor-detail > strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #403acb;
+}
+.proctor-checks {
+  flex-wrap: wrap;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.proctor-checks li {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #f1eafc;
+  font-size: 12px;
+}
+.proctor-checks li[data-ok="true"] {
+  background: #eaf2e4;
+  color: #284624;
+}
+.proctor-detail p.proctor-counts {
+  color: #514b6e;
+  font-size: 13px;
+  margin-bottom: 0;
+}
+.proctor-strip .proctor-checks {
+  margin: 6px 0;
+}
+.proctor-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.proctor-consent input {
+  margin-top: 4px;
+  accent-color: #403acb;
+}
+.proctor-actions {
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+.integrity-report {
+  gap: 10px;
+  padding: 18px;
+  margin: 12px 0;
+}
+.integrity-report h2,
+.integrity-report p {
+  margin: 0;
+}
+.integrity-photo {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.integrity-photo img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+@media (max-width: 630px) {
+  .proctor-check {
+    grid-template-columns: 1fr;
+  }
+  .proctor-check .proctor-camera {
+    width: min(100%, 320px);
+  }
+}

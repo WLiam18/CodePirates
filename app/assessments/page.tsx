@@ -213,7 +213,7 @@ export default function AssessmentLibrary() {
                         <DoodleLoading label="Opening assessment…" />
                       ) : (
                         <>
-                          Start timed assessment <ArrowRight size={16} />
+                          Open system check <ArrowRight size={16} />
                         </>
                       )}
                     </button>
@@ -226,7 +226,7 @@ export default function AssessmentLibrary() {
                       Cancel
                     </button>
                   </div>
-                  <small>Your timer starts when you enter the workspace.</small>
+                  <small>Your timer starts after the camera and full-screen check.</small>
                   {startError && <p role="alert">{startError}</p>}
                 </form>
               )}

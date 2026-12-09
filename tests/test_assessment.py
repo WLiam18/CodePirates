@@ -1,4 +1,5 @@
 import io
+import base64
 import os
 import tempfile
 import time
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from api import grading, intelligence, runner, store
+from api import grading, intelligence, proctoring, runner, store
 from api.catalog import TEMPLATES
 from api.main import app, grade_submission, initial, process_due_assessments
 
@@ -20,7 +21,7 @@ class AssessmentTests(unittest.TestCase):
         self.settings = patch.multiple(store, SQLITE_PATH=Path(self.temp.name) / "assessment.sqlite", DATABASE_URL="")
         self.settings.start()
         self.environment = patch.dict(os.environ, {"ADMIN_ACCESS_KEY": "local-integration-test",
-                                                  "PROOFLOOP_ASSESSMENT_WORKER": "0"})
+                                                  "PROOFLOOP_ASSESSMENT_WORKER": "0", "PROOFLOOP_PROCTORING": "0"})
         self.environment.start()
         self.client = TestClient(app)
         self.client.__enter__()
@@ -45,6 +46,93 @@ class AssessmentTests(unittest.TestCase):
         applied = self.client.post(self.sid + "/apply/" + turn_id, headers=self.headers)
         self.assertEqual(applied.status_code, 200, applied.text)
         return applied.json()
+
+    def proctored_attempt(self):
+        with patch.dict(os.environ, {"PROOFLOOP_PROCTORING": "1"}):
+            opened = self.client.post("/v1/challenges/retry-scheduler/join", json={"candidate": "Proctor test"}).json()
+        key = opened["session"]["id"]
+        headers = {"X-Session-Key": opened["access"]}
+        browser = {"client": str(uuid.uuid4()), "consent": True, "camera": True, "fullscreen": True,
+                   "visible": True, "lighting_ok": True}
+        return key, "/v1/sessions/" + key, headers, browser
+
+    def test_proctor_check_gates_candidate_actions_and_sets_timer_at_start(self):
+        key, path, headers, browser = self.proctored_attempt()
+        initial_view = self.client.get(path, headers=headers).json()
+        self.assertEqual(initial_view["stage"], "setup")
+        self.assertEqual(initial_view["code"], "")
+        self.assertEqual(initial_view["challenge"]["cases"], [])
+        self.assertEqual(store.due_assessments("deadline", time.time() + 86400), [self.sid.rsplit("/", 1)[-1]])
+        denied = self.client.post(path + "/run", headers=headers)
+        self.assertEqual(denied.status_code, 423)
+        for field in ("camera", "fullscreen", "visible", "lighting_ok", "consent"):
+            denied = self.client.post(path + "/proctor/ready", headers=headers, json={**browser, field: False})
+            self.assertEqual(denied.status_code, 422)
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+        self.assertEqual(started["session"]["stage"], "build")
+        self.assertEqual(started["session"]["deadline"] - started["session"]["started"], 1200)
+        self.assertGreater(started["session"]["started"], initial_view["started"])
+        self.assertIn(key, store.due_assessments("deadline", time.time() + 86400))
+        self.assertNotIn("secret", started["session"]["proctor"])
+        self.assertEqual(self.client.put(path + "/draft", headers=headers, json={}).status_code, 423)
+        auth = {**headers, "X-ProofLoop-Proctor": started["pass"]}
+        self.assertEqual(self.client.put(path + "/draft", headers=auth, json={}).status_code, 200)
+        self.assertEqual(self.client.post(path + "/proctor/heartbeat", headers=auth, json=browser).status_code, 200)
+        self.assertEqual(self.client.post(path + "/proctor/heartbeat", headers=auth, json={**browser, "camera": False}).status_code, 423)
+
+    def test_third_exit_is_terminal_and_camera_still_is_private(self):
+        key, path, headers, browser = self.proctored_attempt()
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+        auth = {**headers, "X-ProofLoop-Proctor": started["pass"]}
+        photo = base64.b64encode(b"\xff\xd8\xff\xe0\x00\x02\xff\xd9").decode()
+        for index in range(3):
+            incident = {"id": str(uuid.uuid4()), "kind": "window_left", "image": photo}
+            flagged = self.client.post(path + "/proctor/incident", headers=auth, json=incident).json()["session"]
+            replay = self.client.post(path + "/proctor/incident", headers=auth, json=incident).json()["session"]
+            self.assertEqual(flagged["proctor"]["exits"], index + 1)
+            self.assertEqual(flagged["proctor"]["flags"], replay["proctor"]["flags"])
+            if index < 2:
+                self.assertEqual(flagged["proctor"]["state"], "paused")
+                self.assertEqual(self.client.post(path + "/run", headers=auth).status_code, 423)
+                resumed = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+                self.assertEqual(resumed["session"]["deadline"], started["session"]["deadline"])
+                self.assertNotEqual(resumed["pass"], auth["X-ProofLoop-Proctor"])
+                auth["X-ProofLoop-Proctor"] = resumed["pass"]
+        self.assertEqual(flagged["stage"], "disqualified")
+        self.assertEqual(flagged["completion_reason"], "integrity_limit")
+        self.assertNotIn(key, store.due_assessments("deadline", time.time() + 86400))
+        self.assertNotIn("pass", self.client.post(path + "/proctor/ready", headers=headers, json=browser).json())
+        self.assertEqual(self.client.post(path + "/run", headers=auth).status_code, 409)
+        review_path = "/v1/evaluation/" + key
+        image_path = review_path + "/incidents/" + incident["id"] + "/image"
+        self.assertEqual(self.client.get(image_path, headers=headers).status_code, 403)
+        evaluator = {"X-Workspace-Key": "local-integration-test"}
+        review = self.client.get(review_path, headers=evaluator).json()
+        self.assertIn("both returns", review["proctor"]["reason"])
+        self.assertTrue(any(row.get("has_image") for row in review["events"]))
+        response = self.client.get(image_path, headers=evaluator)
+        self.assertEqual(response.content, base64.b64decode(photo))
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        store.purge_incident_images(time.time() + (proctoring.IMAGE_RETENTION_DAYS + 1) * 86400)
+        self.assertEqual(self.client.get(image_path, headers=evaluator).status_code, 404)
+
+    def test_proctor_flag_cap_and_review_only_typing(self):
+        _, path, headers, browser = self.proctored_attempt()
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+        auth = {**headers, "X-ProofLoop-Proctor": started["pass"]}
+        signals = ("typing_burst", "window_left", "camera_lost", "window_left", "text_insert", "camera_lost")
+        for count, kind in enumerate(signals):
+            incident = {"id": str(uuid.uuid4()), "kind": kind}
+            if kind == "typing_burst":
+                incident.update(characters=80, milliseconds=500)
+            result = self.client.post(path + "/proctor/incident", json=incident, headers=auth).json()["session"]
+            self.assertEqual(result["proctor"]["flags"], count)
+            if result["proctor"]["state"] == "paused":
+                resume = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+                auth["X-ProofLoop-Proctor"] = resume["pass"]
+        self.assertEqual(result["stage"], "disqualified")
+        self.assertEqual(result["proctor"]["exits"], 2)
+        self.assertIn("flag limit", result["proctor"]["reason"])
 
     def test_access_controls_and_provider_errors(self):
         self.assertEqual(self.client.get(self.sid).status_code, 404)
