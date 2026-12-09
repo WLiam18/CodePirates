@@ -4,16 +4,14 @@ import { Camera, Check, Expand, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request, RequestError, type ProctorStatus, type Session } from "./types";
 import { ErrorBox } from "./ui";
+import { isDeveloperToolsShortcut, type SceneSignal } from "../lib/proctor-signals";
+import { useProctorVision } from "./assessment-proctor-vision";
 import "./assessment-proctor.css";
 
-type Signal = "window_left" | "camera_lost" | "text_insert" | "clipboard" | "typing_burst" | "lighting" | "background";
+type Signal = SceneSignal | "window_left" | "camera_lost" | "text_insert" | "clipboard" | "typing_burst" | "lighting" | "background" | "devtools_shortcut";
 type Incident = { id: string; kind: Signal; image?: string; characters?: number; milliseconds?: number };
 type Pending = { incident: Incident; pass: string };
 type Checks = { camera: boolean; bright: boolean; steady: boolean };
-type Face = { boundingBox: DOMRectReadOnly };
-type FaceApi = new (options: { maxDetectedFaces: number; fastMode: boolean }) => {
-  detect(video: HTMLVideoElement): Promise<Face[]>;
-};
 
 const pausedBy = (kind: Signal) => kind === "window_left" || kind === "camera_lost";
 const emptyChecks = { camera: false, bright: false, steady: true };
@@ -94,7 +92,6 @@ export function useAssessmentProctor({
 }) {
   const [consent, setConsent] = useState(status?.state !== "setup");
   const [checks, setChecks] = useState<Checks>(emptyChecks);
-  const [face, setFace] = useState<"positioned" | "adjust" | "multiple">();
   const [pass, setPass] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState("");
@@ -200,7 +197,7 @@ export function useAssessmentProctor({
     } catch { /* An unavailable browser store must not stop recovery. */ }
   }, [proofKey, readPending]);
 
-  const flag = useCallback((kind: Signal, details?: Pick<Incident, "characters" | "milliseconds">, leaving = false) => {
+  const flag = useCallback((kind: Signal, details?: Pick<Incident, "characters" | "milliseconds" | "image">, leaving = false) => {
     if (!monitoredAttempt || recheck.current || !lastPass.current) return;
     const now = Date.now();
     const hardPause = pausedBy(kind);
@@ -208,7 +205,7 @@ export function useAssessmentProctor({
     recentSignals.current[kind] = now;
     const incident: Incident = {
       kind, id: crypto.randomUUID(), ...details,
-      image: snapshot(video.current) || cachedFrame.current,
+      image: details?.image || snapshot(video.current) || cachedFrame.current,
     };
     const item = { incident, pass: lastPass.current };
     if (hardPause) {
@@ -226,6 +223,15 @@ export function useAssessmentProctor({
     });
     if (hardPause) inFlight.current = delivery;
   }, [clearPending, monitoredAttempt, proofKey, send]);
+
+  const scene = useProctorVision({
+    video,
+    running: monitoredAttempt && checks.camera,
+    useSignals: !guarded && checks.bright,
+    capture: snapshot,
+    report: flag,
+  });
+  const { face } = scene;
 
   const enter = useCallback(async () => {
     if (transitioning.current || !consent || !checks.camera || !checks.bright || face === "multiple") return;
@@ -276,11 +282,18 @@ export function useAssessmentProctor({
       }
     }
     function leaving() { flag("window_left", undefined, true); }
+    function inspectorShortcut(event: KeyboardEvent) {
+      if (recheck.current || !lastPass.current || !event.isTrusted || !isDeveloperToolsShortcut(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) flag("devtools_shortcut");
+    }
     document.addEventListener("fullscreenchange", changed);
     document.addEventListener("visibilitychange", changed);
     window.addEventListener("pagehide", leaving);
     window.addEventListener("blur", changed);
     window.addEventListener("focus", changed);
+    window.addEventListener("keydown", inspectorShortcut, true);
     return () => {
       window.clearTimeout(exitTimer);
       document.removeEventListener("fullscreenchange", changed);
@@ -288,6 +301,7 @@ export function useAssessmentProctor({
       window.removeEventListener("pagehide", leaving);
       window.removeEventListener("blur", changed);
       window.removeEventListener("focus", changed);
+      window.removeEventListener("keydown", inspectorShortcut, true);
     };
   }, [flag, monitoredAttempt]);
 
@@ -296,18 +310,11 @@ export function useAssessmentProctor({
     const canvas = document.createElement("canvas");
     canvas.width = 32;
     canvas.height = 24;
-    const FaceDetector = (window as unknown as { FaceDetector?: FaceApi }).FaceDetector;
-    let detector: InstanceType<FaceApi> | undefined;
-    try {
-      if (FaceDetector) detector = new FaceDetector({ maxDetectedFaces: 2, fastMode: true });
-    } catch { /* Framing still has a visual guide. */ }
     let edges: number[] = [];
     let lost = 0;
     let dark = 0;
     let movement = 0;
     let ticks = 0;
-    let stopped = false;
-    let detecting = false;
     const check = () => {
       const source = video.current;
       const camera = browserCheck().camera;
@@ -326,19 +333,9 @@ export function useAssessmentProctor({
       if (dark >= 6) flag("lighting");
       if (movement >= 5) flag("background");
       if (!recheck.current && ++ticks % 3 === 0) cachedFrame.current = snapshot(source) || cachedFrame.current;
-      if (detector && !detecting && !document.hidden) {
-        detecting = true;
-        void detector.detect(source).then((faces) => {
-          if (stopped) return;
-          const box = faces[0]?.boundingBox;
-          const centered = box && box.width >= source.videoWidth * 0.13 &&
-            Math.abs((box.x + box.width / 2) / source.videoWidth - 0.5) < 0.26;
-          setFace(faces.length > 1 ? "multiple" : centered ? "positioned" : "adjust");
-        }).catch(() => { detector = undefined; }).finally(() => { detecting = false; });
-      }
     };
     const timer = window.setInterval(check, 1100);
-    return () => { stopped = true; window.clearInterval(timer); };
+    return () => window.clearInterval(timer);
   }, [browserCheck, flag, monitoredAttempt]);
 
   useEffect(() => {
@@ -383,7 +380,7 @@ export function useAssessmentProctor({
     if (total >= 70 && elapsed >= 150) flag("typing_burst", { characters: total, milliseconds: elapsed });
   };
 
-  return { guarded, pass, checks, face, setVideo, enableCamera, consent, setConsent, pending, error, notice, enter, flag, recordTyping };
+  return { guarded, pass, checks, face, scene, setVideo, enableCamera, consent, setConsent, pending, error, notice, enter, flag, recordTyping };
 }
 
 export function AssessmentProctor({
@@ -399,6 +396,8 @@ export function AssessmentProctor({
   const setup = status.state === "setup";
   const faceFeedback = proctor.face === "multiple" ? "Keep one person in view"
     : proctor.face === "adjust" ? "Move closer and center your face"
+    : proctor.face === "missing" ? "Face out of frame"
+    : proctor.face === "turned" ? "Face the assessment screen"
     : proctor.face === "positioned" ? "Face centered" : "Center your face in the guide";
   return (
     <section className={checking ? "proctor-check" : "proctor-strip"} aria-label="Assessment integrity">
@@ -424,6 +423,10 @@ export function AssessmentProctor({
               <li data-ok={proctor.checks.bright}>{proctor.checks.bright ? "Lighting looks good" : "Face a light and avoid a bright window behind you"}</li>
               <li data-ok={proctor.checks.steady}>{proctor.checks.steady ? "Background stable" : "Movement in background"}</li>
               <li data-ok={proctor.face === "positioned"}>{faceFeedback}</li>
+              {proctor.scene.phone && <li>Possible phone in view</li>}
+              {proctor.scene.material && <li>Possible reading material in view</li>}
+              {proctor.scene.loading && <li>Preparing local camera checks…</li>}
+              {proctor.scene.unavailable && <li>Some camera checks unavailable</li>}
             </>
           )}
         </ul>
@@ -433,7 +436,7 @@ export function AssessmentProctor({
             {setup && (
               <label className="proctor-consent">
                 <input type="checkbox" checked={proctor.consent} onChange={(event) => proctor.setConsent(event.target.checked)} />
-                <span>I understand that leaving full screen or reaching the flag limit can end my attempt. ProofLoop may save still images when an incident occurs. Authorized reviewers can see them for {status.retention_days} days.</span>
+                <span>I understand that leaving full screen or reaching the flag limit can end my attempt. This browser checks camera framing, visible phones, and reading material. ProofLoop may save still images when an incident occurs. Authorized reviewers can see them for {status.retention_days} days.</span>
               </label>
             )}
             <ErrorBox error={proctor.error} />

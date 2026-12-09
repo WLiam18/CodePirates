@@ -1,6 +1,7 @@
 node_modules/
 .next/
 public/monaco/
+public/proctor/
 *.tsbuildinfo
 next-env.d.ts
 __pycache__/

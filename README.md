@@ -118,6 +118,8 @@ New attempts open a system check before the timer starts. Use a desktop browser 
 
 The API issues a short-lived pass for assessment actions. Leaving full screen or losing the camera pauses actions while the server timer continues. The third window exit or fifth counted flag disqualifies the attempt. Blocked paste, drop, and bulk insertion can count toward the limit. Network interruptions, typing bursts, and room conditions are review signals. Browser telemetry is client-reported. Source revisions, attempt limits, deadlines, and scores are enforced by the server.
 
+The camera preview checks for a face out of frame, multiple faces, sustained head turns, visible phones and books, and readable print in sampled frames. MediaPipe and Tesseract run in the browser using same-origin model files. Extracted text stays on the device. These signals and intercepted Developer Tools shortcuts appear as review-only timeline entries. A browser can handle Developer Tools commands itself before the page receives them. Browser-managed lockdown requires a separate managed exam environment.
+
 When available, a camera still is saved with a recorded incident. The camera preview and image checks run on the candidate's device, and ProofLoop stores no audio or continuous recording. Workspace-authorized evaluators can open the incident still in the scorecard for 30 days. The API removes expired images, and the Supabase scheduler runs a daily purge when the assessment host sleeps.
 
 ### Hosting

@@ -27,6 +27,7 @@ const nextConfig = {
       "/labs/:asset(.*\\.webp)",
       "/game/solstice/:asset",
       "/monaco/vs/:asset*",
+      "/proctor/:asset*",
     ];
     return [
       {

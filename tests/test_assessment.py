@@ -134,6 +134,22 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(result["proctor"]["exits"], 2)
         self.assertIn("flag limit", result["proctor"]["reason"])
 
+    def test_camera_and_developer_tools_signals_are_review_only(self):
+        key, path, headers, browser = self.proctored_attempt()
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+        auth = {**headers, "X-ProofLoop-Proctor": started["pass"]}
+        kinds = ("phone_visible", "material_visible", "face_missing", "multiple_faces", "head_turned", "devtools_shortcut")
+        for kind in kinds:
+            incident = {"id": str(uuid.uuid4()), "kind": kind}
+            response = self.client.post(path + "/proctor/incident", headers=auth, json=incident)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["session"]["proctor"]["flags"], 0)
+        review = self.client.get("/v1/evaluation/" + key, headers={"X-Workspace-Key": "local-integration-test"}).json()
+        flagged = {row["incident_kind"]: row for row in review["events"] if "incident_kind" in row}
+        self.assertEqual(set(flagged), set(kinds))
+        self.assertTrue(all(not row["counted"] and row["client_reported"] for row in flagged.values()))
+        self.assertEqual(review["stage"], "build")
+
     def test_access_controls_and_provider_errors(self):
         self.assertEqual(self.client.get(self.sid).status_code, 404)
         self.assertEqual(self.client.get("/v1/evaluation").status_code, 403)
