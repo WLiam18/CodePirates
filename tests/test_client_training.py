@@ -12,7 +12,7 @@ import httpx
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from api import google_login, notifications, runner, store
+from api import google_login, intelligence, notifications, runner, store
 from api.catalog import TEMPLATES
 from api.circuit_management import published_questions
 from api.main import app
@@ -247,6 +247,46 @@ class ClientTrainingTests(unittest.TestCase):
         self.assertEqual({row[-3] for row in exports[1:]}, {"Training cohort"})
         self.assertEqual({row[-2] for row in exports[1:]}, {"Engineering bootcamp"})
         self.assertEqual({row[-1] for row in exports[1:]}, {"Baseline", "Follow-up"})
+
+    def test_admin_generates_and_publishes_validated_workspace_challenge(self):
+        owner = self.admin("authoring-owner")
+        other = self.admin("another-workspace")
+        candidate = self.client()
+        self.assertEqual(self.signup(candidate, "authoring-candidate@example.test").status_code, 201)
+        route = "/v1/admin/challenges"
+        template = TEMPLATES[0]
+        brief = {"title": "Retry scheduling workshop", "description": "Build a function that schedules retries.",
+                 "language": template["language"], "minutes": 30, "budget": 9000}
+        raw = {field: template[field] for field in ("description", "starter", "reference", "regression", "cases")}
+        with (patch.dict(os.environ, {"GROQ_API_KEY": "test-authoring-key"}),
+              patch.object(intelligence, "groq_json", return_value=(raw, {})) as model,
+              patch.object(runner, "evaluate", side_effect=evaluate_fixture) as sandbox):
+            self.assertEqual(candidate.post(route + "/generate", json=brief).status_code, 403)
+            model.assert_not_called()
+            generated = owner.post(route + "/generate", json=brief)
+            self.assertEqual(generated.status_code, 200, generated.text)
+            model.assert_called_once()
+            self.assertEqual(sandbox.call_count, 2)
+            payload = generated.json()
+            challenge = payload["challenge"]
+            slug = challenge["id"]
+            self.assertFalse(challenge["published"])
+            self.assertEqual((challenge["minutes"], challenge["budget"]), (30, 9000))
+            self.assertEqual(payload["validation"]["build_passed"], len(challenge["cases"]))
+            self.assertNotIn(slug, {row["id"] for row in owner.get(route).json()})
+            self.assertEqual(owner.post(route + "/validate", json=challenge).status_code, 200)
+            publish = {**challenge, "published": True}
+            with patch.object(runner, "evaluate", side_effect=lambda code, adapter, cases, language: [
+                {**case, "passed": True, "actual": case["expected"], "error": None} for case in cases
+            ]):
+                rejected = owner.put(f"{route}/{slug}", json=publish)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertIn("injected bug", rejected.json()["detail"])
+            saved = owner.put(f"{route}/{slug}", json=publish)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertTrue(saved.json()["published"])
+            self.assertNotIn(slug, {row["id"] for row in other.get(route).json()})
+            self.assertNotIn(slug, {row["id"] for row in candidate.get("/v1/candidate").json()["challenges"]})
 
     def test_operator_publishes_practice_and_manages_circuit(self):
         operator = self.client()

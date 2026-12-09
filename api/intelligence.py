@@ -193,7 +193,7 @@ class AIError(Exception):
         self.status = status
         self.headers = headers
 
-def generate(messages, key, maximum):
+def groq_json(messages, key, maximum):
     if not key:
         raise AIError("Set a Groq API key in Provider settings to use live AI.")
     try:
@@ -219,17 +219,21 @@ def generate(messages, key, maximum):
         item = result["choices"][0]
         try:
             reply = json.loads(item["message"]["content"] or "")
-            message = str(reply["message"])[:5000]
-            code = str(reply.get("code") or "")[:16000]
         except (TypeError, ValueError, KeyError):
-            message = "The provider returned an incomplete proposal. Try a shorter request or ask for a smaller change."
-            code = ""
-        return message, code, receipt
+            reply = None
+        return reply if isinstance(reply, dict) else {}, receipt
     except httpx.TimeoutException as error:
         raise AIError("Groq timed out. Your prompt is saved in the composer so you can retry.", 504) from error
     except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
         logging.getLogger(__name__).warning("Groq request failed (%s)", type(error).__name__)
         raise AIError("Groq did not complete the request. Try again shortly.") from error
+
+
+def generate(messages, key, maximum):
+    reply, receipt = groq_json(messages, key, maximum)
+    if "message" not in reply:
+        return "The provider returned an incomplete proposal. Try a shorter request or ask for a smaller change.", "", receipt
+    return str(reply["message"])[:5000], str(reply.get("code") or "")[:16000], receipt
 
 _laya_slot = BoundedSemaphore(1)
 

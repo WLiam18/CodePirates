@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import accounts, circuit_coach, drives, google_login, grading, intelligence, notifications, operations, proctoring, races, runner, store, training
 from .race_updates import RaceUpdates
-from .challenge_authoring import Challenge, prepare_challenge
+from .challenge_authoring import Challenge, ChallengeBrief, generate_challenge, prepare_challenge, verify_challenge
 
 logger = logging.getLogger(__name__)
 SUBMISSION_LEASE = 30
@@ -324,6 +324,20 @@ def challenges():
 def admin_index(request: Request, key: AdminKey = None):
     scope = workspace_scope(request, key, admin=True)
     return list(store.workspace_challenges(scope).values()) if scope else store.collection("challenges")
+
+
+@app.post("/v1/admin/challenges/generate")
+def admin_generate(payload: ChallengeBrief, request: Request):
+    user = accounts.require(request, admin=True)
+    accounts.limit(request, "challenge-generation:" + user["id"], 8)
+    return generate_challenge(payload)
+
+
+@app.post("/v1/admin/challenges/validate")
+def admin_validate(payload: Challenge, request: Request):
+    user = accounts.require(request, admin=True)
+    accounts.limit(request, "challenge-validation:" + user["id"], 20)
+    return verify_challenge(payload.model_dump())
 
 @app.put("/v1/admin/challenges/{slug}")
 def admin_save(slug: str, payload: Challenge, request: Request, key: AdminKey = None):

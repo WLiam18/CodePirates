@@ -72,6 +72,8 @@ Administrators and evaluators can see submission status, completed scores, token
 
 ### Individual assessments and placement drives
 
+Open **Workspace challenges** and select **New challenge**. Enter a title and brief, then choose **Generate draft**. ProofLoop uses the configured Groq provider to draft the candidate brief, starter, reference solution, injected bug, and a mix of public and hidden test cases. The expected results and visibility can be edited in the test case table. **Duplicate** starts from an existing challenge. **Validate and publish** runs the reference against every test and verifies a public case reproduces the injected bug. The global assessment library uses the same authoring flow.
+
 Open **Assessments** to choose a published challenge and invite one candidate. Links and QR codes are valid immediately for seven days. The timer starts on check-in and the same link resumes the existing attempt. Results stay with the inviting workspace.
 
 Use **Placement drives** when hiring teams want to run a scheduled batch:
