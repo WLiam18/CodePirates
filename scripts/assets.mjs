@@ -15,8 +15,8 @@ const models = [
   },
   {
     file: "items.tflite",
-    path: "object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
-    sha256: "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+    path: "object_detector/efficientdet_lite2/int8/1/efficientdet_lite2.tflite",
+    sha256: "b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896",
   },
 ];
 
