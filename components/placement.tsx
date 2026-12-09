@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { DoodleLoading } from "./doodle-loading";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
@@ -131,9 +132,12 @@ export function AssessmentInvitations({
             progress.
           </p>
         </div>
-        <button className="studio-btn accent" onClick={() => setForm(true)}>
-          <Plus size={18} /> Invite a candidate
-        </button>
+        <div className="author-actions">
+          <Link className="studio-btn quiet" href="/workspace?view=challenges">Create a challenge</Link>
+          <button className="studio-btn accent" onClick={() => setForm(true)}>
+            <Plus size={18} /> Invite a candidate
+          </button>
+        </div>
       </div>
       <ErrorBox error={error} />
       <section className="dash-card">

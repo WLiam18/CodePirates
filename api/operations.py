@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from . import accounts, circuit_management, notifications, operations_metrics, staff, store
-from .challenge_authoring import Challenge, prepare_challenge
+from .challenge_authoring import Challenge, ChallengeBrief, generate_challenge, prepare_challenge, verify_challenge
 
 router = APIRouter(prefix="/v1/operations")
 COOKIE = "proofloop_operations"
@@ -59,6 +59,20 @@ class ClientSetup(accounts.Invitation):
 def global_challenges(request: Request):
     require_operator(request)
     return store.collection("challenges")
+
+
+@router.post("/challenges/generate")
+def draft_global_challenge(payload: ChallengeBrief, request: Request):
+    user = require_operator(request)
+    accounts.limit(request, "challenge-generation:" + user, 8)
+    return generate_challenge(payload)
+
+
+@router.post("/challenges/validate")
+def verify_global_challenge(payload: Challenge, request: Request):
+    user = require_operator(request)
+    accounts.limit(request, "challenge-validation:" + user, 20)
+    return verify_challenge(payload.model_dump())
 
 
 @router.put("/challenges/{slug}")
