@@ -145,8 +145,10 @@ def status_for(data):
     if not data:
         return "invited"
     record = json.loads(data)
-    if record["stage"] in ("complete", "expired"):
+    if record["stage"] in ("complete", "expired", "disqualified"):
         return record["stage"]
+    if record["stage"] == "setup" and record["deadline"] > time.time():
+        return "invited"
     return "expired" if record["deadline"] <= time.time() else "started"
 
 
@@ -447,6 +449,9 @@ def redeem(payload, request, initialize):
             challenge = json.loads(challenges)[challenge_id]
             record = initialize(challenge, json.loads(candidate)["name"])
             record["deadline"] = min(record["deadline"], closes)
+            if record.get("proctor"):
+                record["proctor"]["window_closes"] = closes
+                record["deadline"] = closes
             if member_id:
                 record["account_id"] = user["id"]
                 record["training_round"] = title

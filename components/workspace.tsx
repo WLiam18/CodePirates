@@ -39,6 +39,7 @@ import {
 } from "./types";
 import { ErrorBox, Modal, Pill, ScoreTiles, TokenCard } from "./ui";
 import { DoodleLoading } from "./doodle-loading";
+import { AssessmentProctor, useAssessmentProctor } from "./assessment-proctor";
 
 type SavedPrompt = {
   stage: string;
@@ -301,6 +302,11 @@ export function Workspace({
     },
     [revisionId, session.stage, update],
   );
+  const proctor = useAssessmentProctor({
+    sid, access, status: session.proctor, monitored: session.stage === "setup" || (active && !timedOut),
+    onSession: receive,
+  });
+  const showCheck = proctor.guarded && Boolean(session.proctor);
 
   useEffect(() => {
     const saved = readBrowser<SavedPrompt | null>(draftKey, null);
@@ -330,7 +336,7 @@ export function Workspace({
   }, []);
 
   useEffect(() => {
-    if ((!active && !session.busy) || busy) return;
+    if ((!active && !session.busy && session.stage !== "setup") || busy) return;
     const controller = new AbortController();
     let timer: number;
     let polling = false;
@@ -354,7 +360,7 @@ export function Workspace({
               "Evaluation interrupted. Try submitting again.",
           );
         }
-        if (next.busy || next.stage === "build" || next.stage === "debug")
+        if (next.busy || next.stage === "build" || next.stage === "debug" || next.stage === "setup")
           timer = window.setTimeout(poll, next.busy || timedOut ? 1600 : 15000);
       } catch (failure) {
         if (controller.signal.aborted) return;
@@ -399,6 +405,7 @@ export function Workspace({
     busy,
     receive,
     session.busy,
+    session.stage,
     session.submission?.state,
     sid,
     timedOut,
@@ -406,11 +413,12 @@ export function Workspace({
 
   useEffect(() => {
     setEstimate(undefined);
-    if (!draft.trim() || !active || timedOut || reconnecting || busy) return;
+    if (!draft.trim() || !active || timedOut || reconnecting || busy || proctor.guarded) return;
     let current = true;
     const pending = window.setTimeout(() => {
       request<Estimate>(sid + "/estimate", {
         access,
+        proctor: proctor.pass,
         method: "POST",
         data: { prompt: draft, evidence_id: attached || null },
       })
@@ -435,6 +443,8 @@ export function Workspace({
     timedOut,
     reconnecting,
     busy,
+    proctor.guarded,
+    proctor.pass,
   ]);
 
   const flushIntegrity = useCallback(async () => {
@@ -489,38 +499,45 @@ export function Workspace({
   const blockPaste = useCallback(
     (field: "code" | "prompt") => {
       setPasteNotice(field);
-      integrity("Paste blocked");
+      if (session.proctor) proctor.flag("text_insert");
+      else integrity("Paste blocked");
     },
-    [integrity],
+    [integrity, proctor.flag, session.proctor],
   );
 
   useEffect(() => {
     const root = workspace.current;
     if (!root || !active) return;
     const visibility = () => {
-      if (document.hidden) integrity("Tab switched");
+      if (document.hidden && !session.proctor) integrity("Tab switched");
     };
     function intercept(event: Event) {
       const target = event.target;
       if (!(target instanceof Element)) return;
+      if (session.proctor && (event.type === "copy" || event.type === "cut" || event.type === "contextmenu")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type !== "contextmenu") proctor.flag("clipboard");
+        return;
+      }
       const field = target.closest(".protected-editor")
         ? "code"
         : target.closest(".composer textarea")
           ? "prompt"
           : null;
       if (!field) return;
-      if (
-        event.type === "beforeinput" &&
-        !/^(?:insertFromPaste|insertFromDrop)/.test(
-          (event as InputEvent).inputType,
-        )
-      )
-        return;
+      if (event.type === "beforeinput") {
+        const input = event as InputEvent;
+        const clipboard = /^(?:insertFromPaste|insertFromDrop)/.test(input.inputType);
+        const bulk = session.proctor && input.inputType === "insertText" && !input.isComposing &&
+          (input.data?.length ?? 0) >= 6;
+        if (!clipboard && !bulk) return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       blockPaste(field);
     }
-    const events = ["paste", "drop", "beforeinput"];
+    const events = ["paste", "drop", "beforeinput", "copy", "cut", "contextmenu"];
     events.forEach((event) => root.addEventListener(event, intercept, true));
     document.addEventListener("visibilitychange", visibility);
     return () => {
@@ -529,7 +546,7 @@ export function Workspace({
       );
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [active, blockPaste, integrity]);
+  }, [active, blockPaste, integrity, proctor.flag, session.proctor]);
 
   useEffect(() => {
     chatBottom.current?.scrollIntoView({
@@ -550,6 +567,7 @@ export function Workspace({
     try {
       const result = await requestWhenReady<Session>(sid + path, {
         access,
+        proctor: proctor.pass,
         method: "POST",
         signal: AbortSignal.timeout(95_000),
         data: submissionId
@@ -625,7 +643,7 @@ export function Workspace({
     void act("Generating proposal…", "/prompt", { prompt: draft, evidence_id: attached || null, request_id: requestId, revision_id: revisionId });
   }
 
-  const disabled = !!busy || session.busy || !active || timedOut || reconnecting;
+  const disabled = !!busy || session.busy || !active || timedOut || reconnecting || proctor.guarded;
   const runningLabel =
     busy ||
     (session.submission?.state === "working"
@@ -640,6 +658,11 @@ export function Workspace({
 
   return (
     <div className="assessment" ref={workspace}>
+      {session.proctor && (session.stage === "setup" || (active && !timedOut)) && (
+        <AssessmentProctor status={session.proctor} proctor={proctor} timedOut={timedOut} remaining={timer} />
+      )}
+      {!showCheck && (
+      <>
       <header className="assessment-heading">
         <div className="assessment-identity">
           <h1>{session.challenge.title}</h1>
@@ -735,7 +758,12 @@ export function Workspace({
           </div>
         </div>
       )}
-      {!active && (
+      {session.stage === "disqualified" || session.completion_reason === "not_started" ? (
+        <div className="completion" role="status">
+          <h2>{session.stage === "disqualified" ? "Assessment disqualified" : "Assessment did not start"}</h2>
+          <p>{session.proctor?.reason || "The check-in window closed before the system check was completed."}</p>
+        </div>
+      ) : !active && (
         <div className="completion">
           <h2>
             {session.stage === "expired"
@@ -750,7 +778,7 @@ export function Workspace({
           <ScoreTiles score={session.score} />
         </div>
       )}
-      <div className="workspace-grid">
+      {session.stage !== "disqualified" && session.completion_reason !== "not_started" && <div className="workspace-grid">
         <section className="panel left-panel">
           <div className="panel-tabs">
             {["Brief", "History"].map((tab) => (
@@ -1014,9 +1042,18 @@ export function Workspace({
                       : "Ask for a change or a test…"
                   }
                   value={draft}
-                  readOnly={!!busy || session.busy || timedOut}
+                  readOnly={!!busy || session.busy || timedOut || proctor.guarded}
+                  spellCheck={!session.proctor}
+                  autoCorrect={session.proctor ? "off" : undefined}
+                  autoComplete={session.proctor ? "off" : undefined}
                   maxLength={5000}
                   onChange={(e) => {
+                    if (session.proctor && !e.nativeEvent.isTrusted) {
+                      blockPaste("prompt");
+                      return;
+                    }
+                    if (!(e.nativeEvent as InputEvent).isComposing)
+                      proctor.recordTyping(e.target.value.length - draft.length);
                     setPasteNotice(undefined);
                     setDraft(e.target.value);
                   }}
@@ -1059,8 +1096,8 @@ export function Workspace({
             )}
           </section>
         </aside>
-      </div>
-      {proposal && (
+      </div>}
+      {proposal && session.stage !== "disqualified" && (
         <Modal
           title={
             proposal.stage === "debug"
@@ -1144,6 +1181,8 @@ export function Workspace({
             </button>
           </div>
         </Modal>
+      )}
+      </>
       )}
     </div>
   );

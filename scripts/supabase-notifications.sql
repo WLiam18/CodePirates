@@ -28,3 +28,12 @@ SELECT cron.schedule(
     ));
   $job$
 );
+
+SELECT cron.schedule(
+  'proofloop-purge-assessment-images',
+  '17 3 * * *',
+  $job$
+  DELETE FROM proofloop.assessment_incident_images
+  WHERE expires_at <= extract(epoch FROM now());
+  $job$
+);

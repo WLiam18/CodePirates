@@ -95,7 +95,8 @@ def assessment_finished(connection, record):
         LEFT JOIN demo_workspaces demo ON demo.id = d.workspace_id
         WHERE i.session_id = ? AND demo.id IS NULL
     """), (record["id"],)).fetchone()
-    data = {"assessment": record["challenge"]["title"], "expired": record["stage"] == "expired"}
+    data = {"assessment": record["challenge"]["title"], "expired": record["stage"] == "expired",
+            "disqualified": record["stage"] == "disqualified"}
     if invitation:
         candidate, drive_id, drive_name, workspace_id, individual = invitation
         contact = json.loads(candidate)
@@ -179,6 +180,9 @@ def message(kind, data):
         reviewers = "training team" if data.get("training") else "assessment team"
         intro = (f"Hi {name}, time ran out on {assessment}. We saved your last applied revision for your {reviewers}."
                  if ended else f"Hi {name}, we received your submission for {assessment}. Your {reviewers} can now review it.")
+        if data.get("disqualified"):
+            subject = title = "Your proctored assessment ended"
+            intro = f"Hi {name}, your {assessment} attempt ended after reaching an integrity limit. Contact your {reviewers} if you need a review."
         link, action = (origin + "/workspace", "Open your workspace") if data.get("account") else (None, None)
     elif kind == "evaluator_summary":
         subject, tag, title = f"Assessment summary · {assessment}", "Evaluator update", assessment
@@ -189,6 +193,8 @@ def message(kind, data):
         counts = data["counts"]
         details = [("Invited", str(counts["invited"])), ("Submitted", str(counts["complete"])),
                    ("Timed out", str(counts["expired"])), ("Didn’t start", str(counts["absent"]))]
+        if counts.get("disqualified"):
+            details.append(("Disqualified", str(counts["disqualified"])))
         link, action = origin + "/workspace", "Review scorecards"
     else:
         raise ValueError("Unknown email template.")
@@ -299,7 +305,10 @@ def summary_payload(job, data):
         record = json.loads(encoded)
         if record["stage"] in ("build", "debug") or ((record.get("operation") or {}).get("kind") == "submit"):
             return False
-        counts["complete" if record["stage"] == "complete" else "expired"] += 1
+        if record["stage"] == "setup" or record.get("completion_reason") == "not_started":
+            counts["absent"] += 1
+        else:
+            counts[record["stage"]] += 1
     return {**data, "counts": counts}
 
 
@@ -356,7 +365,7 @@ def training_reminder_due(code):
     if not row[0]:
         return True
     record = json.loads(row[0])
-    return record["stage"] in ("build", "debug") and record["deadline"] > time.time()
+    return record["stage"] in ("setup", "build", "debug") and record["deadline"] > time.time()
 
 
 def drain(limit=24):

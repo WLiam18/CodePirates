@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import copy
 import hmac
@@ -13,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from . import accounts, circuit_coach, drives, google_login, grading, intelligence, notifications, operations, races, runner, store, training
+from . import accounts, circuit_coach, drives, google_login, grading, intelligence, notifications, operations, proctoring, races, runner, store, training
 from .race_updates import RaceUpdates
 from .challenge_authoring import Challenge, prepare_challenge
 
@@ -41,7 +42,11 @@ def initial(challenge, candidate, synthetic=False):
               "published_runs": [], "build_results": [], "debug_results": [], "compaction": {"through": 0, "decisions": [], "failures": {}},
               "operation": None}
     revision(record, "starter")
-    event(record, "Session started")
+    if not synthetic and proctoring.enabled():
+        record.update(stage="setup", proctor=proctoring.initial())
+        event(record, "System check opened")
+    else:
+        event(record, "Session started")
     return record
 
 def packed_challenge(record):
@@ -58,6 +63,8 @@ def summary(record, evaluator=True):
             "ended_at": record.get("ended_at"), "completion_reason": record.get("completion_reason"),
             "finalizing": bool(queued_submission(record)),
             "evaluation_error": (record.get("last_submission") or {}).get("error") if record["stage"] in ("complete", "expired") else None}
+    if record.get("proctor"):
+        result["proctor"] = proctoring.status(record)
     if not evaluator and record["stage"] in ("build", "debug"):
         result["score"] = grading.score({**record, "debug_results": [],
                                          "build_results": record["build_results"] if record["stage"] == "debug" else []})
@@ -96,6 +103,10 @@ def view(record, evaluator=False):
         public_turn_fields = ("id", "request_id", "at", "prompt", "message", "code", "model", "revision_id", "evidence", "stage")
         result["turns"] = [{**{key: turn[key] for key in public_turn_fields if key in turn},
                             "usage": {key: turn["usage"][key] for key in ("input", "output")}} for turn in record["turns"]]
+        if record["stage"] == "setup" or record.get("completion_reason") == "not_started":
+            result.update(code="", adapter="", revisions=[], challenge={**result["challenge"], "description": "", "cases": []})
+        result["events"] = [{key: value for key, value in item.items() if key not in ("has_image", "characters", "milliseconds")}
+                            for item in result["events"]]
     return result
 
 def counts(results):
@@ -116,6 +127,14 @@ def session(key, access, request):
     return expire(record)
 
 def expire(record):
+    if record["stage"] == "setup" and time.time() >= record["deadline"]:
+        if "_revision" not in record:
+            return expire(lookup("sessions", record["id"]))
+        record.update(stage="expired", ended_at=record["deadline"], completion_reason="not_started")
+        event(record, "System check expired before the assessment started")
+        if not store.save_session(record):
+            return lookup("sessions", record["id"])
+        return record
     for _ in range(4):
         if (record["stage"] not in ("build", "debug") or time.time() < record["deadline"]
                 or active_operation(record)):
@@ -137,14 +156,15 @@ def queued_submission(record):
 def active_operation(record):
     return queued_submission(record) or (record["operation"] and record["operation"]["until"] > time.time())
 
-def writable(record):
-    if record["stage"] in ("complete", "expired") or time.time() >= record["deadline"]:
+def writable(record, request):
+    if record["stage"] in ("complete", "expired", "disqualified") or time.time() >= record["deadline"]:
         raise HTTPException(409, "The assessment has ended. Your last applied revision is saved.")
+    proctoring.require_pass(record, request)
     if active_operation(record):
         raise HTTPException(409, "Another operation is in progress.")
 
-def lock(record, kind):
-    writable(record)
+def lock(record, kind, request):
+    writable(record, request)
     record["operation"] = {"id": identifier(), "kind": kind,
                            "until": time.time() + (95 if kind in ("prompt", "run") else 240)}
     save(record)
@@ -154,6 +174,18 @@ def clear(record):
     if current and current["operation"] and current["operation"]["id"] == record["operation"]["id"]:
         current["operation"] = None
         store.save_session(current)
+
+
+def finish_locked(record, finish):
+    for _ in range(4):
+        current = lookup("sessions", record["id"])
+        if (current.get("operation") or {}).get("id") != record["operation"]["id"]:
+            return view(current)
+        finish(current)
+        current["operation"] = None
+        if store.save_session(current):
+            return view(expire(current))
+    raise HTTPException(409, "The assessment changed while saving the result. Refresh and retry.")
 
 def lookup(table, key):
     record = store.get(table, key)
@@ -232,7 +264,7 @@ async def lifespan(app):
     app.state.race_updates = RaceUpdates()
     race_relay = asyncio.create_task(app.state.race_updates.relay(store.DATABASE_URL))
     mail_worker = asyncio.create_task(notifications.worker()) if notifications.mail_mode() != "disabled" else None
-    assessment_workers = ([asyncio.create_task(assessment_worker(kind)) for kind in ("deadline", "submission")]
+    assessment_workers = ([asyncio.create_task(assessment_worker(kind)) for kind in ("deadline", "submission", "evidence")]
                           if os.getenv("PROOFLOOP_ASSESSMENT_WORKER") != "0" else [])
     try:
         yield
@@ -354,7 +386,7 @@ def read(key: str, request: Request, tasks: BackgroundTasks, access: CandidateKe
 @app.put("/v1/sessions/{key}/draft")
 def draft(key: str, payload: Draft, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
-    writable(record)
+    writable(record, request)
     if payload.stage and payload.stage != record["stage"]:
         raise HTTPException(409, "This draft belongs to the previous round.")
     require_saved_source(record, payload)
@@ -379,6 +411,63 @@ def integrity(key: str, payload: Integrity, request: Request, access: CandidateK
         store.record_integrity(key, payload.id or identifier(), payload.type, now, None)
     return Response(status_code=204)
 
+
+@app.post("/v1/sessions/{key}/proctor/ready")
+def proctor_ready(key: str, payload: proctoring.BrowserCheck, request: Request, access: CandidateKey = None):
+    for _ in range(4):
+        record = session(key, access, request)
+        state = record.get("proctor")
+        if not state or record["stage"] not in ("setup", *proctoring.ACTIVE_STAGES) or time.time() >= record["deadline"]:
+            return {"session": view(record)}
+        if not (payload.camera and payload.fullscreen and payload.visible and payload.lighting_ok):
+            raise HTTPException(422, "Turn on your camera, improve the lighting and enter full screen.")
+        if record["stage"] == "setup":
+            if not payload.consent:
+                raise HTTPException(422, "Acknowledge the camera and incident evidence notice to start.")
+            proctoring.begin(record, payload.client, time.time())
+        elif state["state"] == "active" and state["client"] == payload.client:
+            return {"session": view(record), "pass": proctoring.issue(record)}
+        else:
+            if state["state"] == "active":
+                proctoring.register(record, proctoring.Incident(id=str(uuid.uuid4()), kind="window_left"), time.time())
+            if record["stage"] != "disqualified":
+                proctoring.resume(record, payload.client)
+                event(record, "Proctor checks restored")
+        if store.save_session(record, notify_completion=record["stage"] == "disqualified"):
+            result = {"session": view(record)}
+            if record["stage"] != "disqualified":
+                result["pass"] = proctoring.issue(record)
+            return result
+    raise HTTPException(409, "The check changed in another window. Try again.")
+
+
+@app.post("/v1/sessions/{key}/proctor/heartbeat")
+def proctor_heartbeat(key: str, payload: proctoring.BrowserCheck, request: Request, access: CandidateKey = None):
+    record = session(key, access, request)
+    state = record.get("proctor")
+    if (not state or state["state"] != "active" or state["client"] != payload.client
+            or record["stage"] not in proctoring.ACTIVE_STAGES or time.time() >= record["deadline"]
+            or not proctoring.valid_pass(record, request, allow_expired=True)
+            or not (payload.camera and payload.fullscreen and payload.visible)):
+        raise HTTPException(423, "Recheck the camera and full screen to continue.")
+    return {"pass": proctoring.issue(record)}
+
+
+@app.post("/v1/sessions/{key}/proctor/incident")
+def proctor_incident(key: str, payload: proctoring.Incident, request: Request, access: CandidateKey = None):
+    for _ in range(4):
+        record = session(key, access, request)
+        if (not record.get("proctor") or record["stage"] not in proctoring.ACTIVE_STAGES
+                or time.time() >= record["deadline"] or not proctoring.valid_pass(record, request, allow_expired=True)):
+            return {"session": view(record)}
+        evidence = proctoring.register(record, payload, time.time())
+        if not evidence:
+            return {"session": view(record)}
+        if store.save_session(record, notify_completion=record["stage"] == "disqualified",
+                              incident_image=evidence if isinstance(evidence, tuple) else None):
+            return {"session": view(record)}
+    raise HTTPException(409, "The incident could not be saved. Try again.")
+
 def public_results(rows):
     return [row for row in rows if not row["hidden"]]
 
@@ -399,6 +488,7 @@ def selected_evidence(record, evidence_id):
 @app.post("/v1/sessions/{key}/estimate")
 def estimate(key: str, payload: Prompt, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
+    writable(record, request)
     evidence = selected_evidence(record, payload.evidence_id)
     guardrail = intelligence.prompt_guardrail(record, payload.prompt, evidence)
     if guardrail:
@@ -413,7 +503,7 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     record = session(key, access, request)
     if payload.request_id and any(turn.get("request_id") == payload.request_id for turn in record["turns"]):
         return view(record)
-    writable(record)
+    writable(record, request)
     if payload.revision_id and payload.revision_id != record["revisions"][-1]["id"]:
         raise HTTPException(409, "The applied revision changed. Review the current file before sending.")
     if not payload.prompt.strip():
@@ -430,7 +520,7 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     quote = intelligence.budget_quote(record, comparison, grading.tokens(record))
     if not quote["can_send"]:
         raise HTTPException(409, "The remaining budget is too small for this request. Try a shorter prompt.")
-    lock(record, "prompt")
+    lock(record, "prompt", request)
     try:
         message, code, usage = intelligence.generate(messages, os.getenv("GROQ_API_KEY") or groq_key, quote["completion_cap"])
     except intelligence.AIError as error:
@@ -446,19 +536,19 @@ def prompt(key: str, payload: Prompt, request: Request, access: CandidateKey = N
     turn = {"id": identifier(), "request_id": payload.request_id, "at": time.time(), "prompt": payload.prompt,
             "message": message, "code": code, "model": intelligence.MODEL, "usage": usage, "context": comparison,
             "evidence": evidence, "revision_id": record["revisions"][-1]["id"], "stage": record["stage"]}
-    record["turns"].append(turn)
-    record["compaction"] = intelligence.distill(record)
-    record["operation"] = None
-    event(record, "AI response received", turn_id=turn["id"], revision_id=turn["revision_id"])
-    save(record)
-    return view(expire(record))
+    def finish(current):
+        current["turns"].append(turn)
+        current["compaction"] = intelligence.distill(current)
+        event(current, "AI response received", turn_id=turn["id"], revision_id=turn["revision_id"])
+
+    return finish_locked(record, finish)
 
 @app.post("/v1/sessions/{key}/apply/{turn_id}")
 def apply(key: str, turn_id: str, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
     if any(item.get("turn_id") == turn_id and item["type"] == "Proposal applied" for item in record["events"]):
         return view(record)
-    writable(record)
+    writable(record, request)
     turn = next((turn for turn in record["turns"] if turn["id"] == turn_id), None)
     if not turn or not turn["code"] or intelligence.turn_stage(turn) != record["stage"]:
         raise HTTPException(409, "This proposal cannot be applied.")
@@ -486,16 +576,14 @@ def log_run(record, rows, label):
 @app.post("/v1/sessions/{key}/run")
 def run(key: str, request: Request, access: CandidateKey = None):
     record = session(key, access, request)
-    lock(record, "run")
+    lock(record, "run", request)
     suite = [row for row in record["challenge"]["cases"] if not row["hidden"] and (record["stage"] != "debug" or row["debug"])]
     try:
-        log_run(record, run_suite(record, suite), "Public tests run")
+        results = run_suite(record, suite)
     except Exception:
         clear(record)
         raise
-    record["operation"] = None
-    save(record)
-    return view(expire(record))
+    return finish_locked(record, lambda current: log_run(current, results, "Public tests run"))
 
 def grade_submission(record, final, automatic=False):
     cases = record["challenge"]["cases"]
@@ -568,6 +656,10 @@ def process_due_assessments(kind):
 async def assessment_worker(kind):
     while True:
         try:
+            if kind == "evidence":
+                await asyncio.to_thread(store.purge_incident_images, time.time())
+                await asyncio.sleep(3600)
+                continue
             await asyncio.sleep(2)
             await asyncio.to_thread(process_due_assessments, kind)
         except Exception:
@@ -593,12 +685,16 @@ def refresh_submission_lease(key, owner, stop):
             logger.warning("Could not renew the assessment submission lease.")
 
 
-def complete_submission(current, request_id, result=None, error=None):
+def complete_submission(current, request_id, result=None, error=None, original_events=0):
     automatic = bool(queued_submission(current).get("automatic"))
     outcome = {"id": request_id, "state": "failed" if error else "done"}
     if error:
         outcome["error"] = error
     record = result if result is not None else current
+    if result is not None:
+        record["events"] = current["events"] + result["events"][original_events:]
+        if "proctor" in current:
+            record["proctor"] = current["proctor"]
     record["_revision"] = current["_revision"]
     record["last_submission"] = outcome
     record.setdefault("submission_receipts", []).append(request_id)
@@ -635,6 +731,7 @@ def process_submission(key, request_id):
     heartbeat.start()
     error = None
     retry = False
+    original_events = len(record["events"])
     try:
         if operation.get("automatic") and record["stage"] == "expired":
             record["stage"] = record["evaluation_stage"]
@@ -658,7 +755,7 @@ def process_submission(key, request_id):
     else:
         if error and current_operation.get("automatic"):
             error = "The deadline revision is saved. The test runner could not finish grading it. An evaluator can review the saved work."
-        complete_submission(current, request_id, result=None if error else record, error=error)
+        complete_submission(current, request_id, result=None if error else record, error=error, original_events=original_events)
 
 
 @app.post("/v1/sessions/{key}/submit")
@@ -666,7 +763,9 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
            access: CandidateKey = None, payload: Submission | None = None):
     if payload is None:
         record = session(key, access, request)
-        lock(record, "submit")
+        if record.get("proctor"):
+            raise HTTPException(422, "Submit the current assessment revision from the workspace.")
+        lock(record, "submit", request)
         try:
             grade_submission(record, final)
         except Exception:
@@ -682,7 +781,7 @@ def submit(key: str, request: Request, tasks: BackgroundTasks, final: bool = Fal
         if operation or payload.request_id in record.get("submission_receipts", []):
             schedule_submission(tasks, record)
             return view(record)
-        writable(record)
+        writable(record, request)
         if record["stage"] != payload.stage:
             raise HTTPException(409, "This assessment has moved to the next round. Refresh the workspace.")
         if payload.revision_id is not None and payload.revision_id != record["revisions"][-1]["id"]:
@@ -719,6 +818,16 @@ def review(session_id: str, request: Request, tasks: BackgroundTasks, key: Admin
     record = review_record(request, key, session_id)
     schedule_submission(tasks, record)
     return view(record, evaluator=True)
+
+
+@app.get("/v1/evaluation/{session_id}/incidents/{incident_id}/image")
+def review_incident_image(session_id: str, incident_id: str, request: Request, key: AdminKey = None):
+    review_record(request, key, session_id)
+    picture = store.incident_image(session_id, incident_id, time.time())
+    if not picture:
+        raise HTTPException(404, "The incident image is unavailable or has expired.")
+    return Response(base64.b64decode(picture), media_type="image/jpeg",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/v1/evaluation/{session_id}/retry")

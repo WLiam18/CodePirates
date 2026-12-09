@@ -426,7 +426,7 @@ export default function Page() {
               <>
                 <div className="page-heading">
                   <h1>Choose an assessment</h1>
-                  <p>Your timer starts when you enter the workspace.</p>
+                  <p>Your timer starts after the camera and full-screen check.</p>
                 </div>
                 <div className="challenge-list">
                   {challenges.map((c) => (
@@ -520,7 +520,7 @@ export default function Page() {
                 Cancel
               </button>
               <button className="btn primary" disabled={joining}>
-                {joining ? "Starting…" : "Start timed assessment"}
+                {joining ? "Opening…" : "Open system check"}
               </button>
             </div>
           </form>

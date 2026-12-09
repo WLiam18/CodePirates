@@ -32,6 +32,7 @@ export async function forwardAssessment(
     "content-type",
     "x-workspace-key",
     "x-session-key",
+    "x-proofloop-proctor",
     "x-groq-key",
     "x-race-token",
     "cookie",

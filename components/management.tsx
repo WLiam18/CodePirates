@@ -30,6 +30,7 @@ import {
   time,
 } from "./types";
 import { ErrorBox, Modal, Pill, ScoreTiles } from "./ui";
+import "./assessment-proctor.css";
 
 export function RoleGate({
   role,
@@ -457,6 +458,37 @@ function hasFinalScore(record: Summary) {
     (record.stage === "complete" || record.completion_reason === "time_limit");
 }
 
+function IncidentPhoto({ sessionId, incidentId, workspace }: { sessionId: string; incidentId: string; workspace: string }) {
+  const [image, setImage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => () => { if (image) URL.revokeObjectURL(image); }, [image]);
+
+  async function load() {
+    setError("");
+    try {
+      const response = await fetch("/api/v1/evaluation/" + sessionId + "/incidents/" + incidentId + "/image", {
+        headers: workspace ? { "X-Workspace-Key": workspace } : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error("This incident image is unavailable or has expired.");
+      setImage(URL.createObjectURL(await response.blob()));
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  }
+
+  return (
+    <div className="event-body integrity-photo">
+      {image
+        ? <img src={image} alt="Camera still saved for this incident" width={360} />
+        : <button className="btn secondary small" type="button" onClick={load}>View incident image</button>}
+      <ErrorBox error={error} />
+    </div>
+  );
+}
+
 export function Evaluate({
   workspace,
   initial,
@@ -514,7 +546,7 @@ export function Evaluate({
   }, [workspace, query]);
 
   const openId = detail?.id;
-  const watchReview = detail && (detail.busy || detail.stage === "build" || detail.stage === "debug");
+  const watchReview = detail && (detail.busy || ["setup", "build", "debug"].includes(detail.stage));
   useEffect(() => {
     if (!openId || !watchReview) return;
     const controller = new AbortController();
@@ -638,6 +670,14 @@ export function Evaluate({
       <ErrorBox error={error} />
       {detail ? (
         <>
+          {detail.proctor && (
+            <section className="integrity-report">
+              <h2>{detail.stage === "disqualified" ? "Assessment disqualified" : "Assessment integrity"}</h2>
+              {detail.proctor.reason && <p>{detail.proctor.reason}</p>}
+              <p>{detail.proctor.exits} window exits · {detail.proctor.flags}/{detail.proctor.flag_limit} counted flags</p>
+              <p>Review browser-reported incidents and any available camera stills in the timeline below.</p>
+            </section>
+          )}
           {detail.finalizing ? (
             <p className="phase-banner" role="status">Evaluating the saved revision. The scorecard will update when grading finishes.</p>
           ) : detail.evaluation_error ? (
@@ -650,9 +690,9 @@ export function Evaluate({
           ) : null}
           <div className="review-score">
             <div>
-              <span>{hasFinalScore(detail) ? "Final score" : "Provisional score"}</span>
+              <span>{detail.stage === "disqualified" ? "Disqualified" : hasFinalScore(detail) ? "Final score" : "Provisional score"}</span>
               <strong>
-                {format(detail.score.total)} <small>/ 100</small>
+                {detail.stage === "disqualified" ? "—" : <>{format(detail.score.total)} <small>/ 100</small></>}
               </strong>
             </div>
             <div>
@@ -673,7 +713,7 @@ export function Evaluate({
               {detail.synthetic ? "Synthetic" : "Live session"}
             </Pill>
           </div>
-          <ScoreTiles score={detail.score} />
+          {detail.stage !== "disqualified" && <ScoreTiles score={detail.score} />}
           <div className="review-grid">
             <section className="panel review-panel">
               <h2>Rubric evidence</h2>
@@ -757,6 +797,15 @@ export function Evaluate({
                       <strong>{event.type}</strong>
                       <span>{time(event.observed_at ?? event.at)}{event.client_reported ? " · Browser reported" : ""}</span>
                     </summary>
+                    {event.incident_id && (
+                      <div className="event-body">
+                        {event.counted ? "Counted toward the flag limit" : "For evaluator review"}
+                        {event.characters && event.milliseconds ? " · " + event.characters + " characters in " + (event.milliseconds / 1000).toFixed(1) + " seconds" : ""}
+                      </div>
+                    )}
+                    {event.incident_id && event.has_image && (
+                      <IncidentPhoto sessionId={detail.id} incidentId={event.incident_id} workspace={workspace} />
+                    )}
                     {revision && (
                       <div className="event-body">
                         <small>

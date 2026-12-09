@@ -74,6 +74,7 @@ function Status({ value }: { value: string }) {
           started: "In progress",
           complete: "Complete",
           expired: "Expired",
+          disqualified: "Disqualified",
         } as Record<string, string>
       )[value] || value}
     </span>

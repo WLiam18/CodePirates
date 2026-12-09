@@ -19,7 +19,7 @@ import { attemptPath } from "../lib/workspace-routes";
 
 type Attempt = Pick<
   Session,
-  "id" | "challenge" | "stage" | "deadline" | "started" | "score" | "finalizing" | "evaluation_error"
+  "id" | "challenge" | "stage" | "deadline" | "started" | "score" | "finalizing" | "evaluation_error" | "completion_reason"
 > & { training_round?: string };
 type TrainingRound = {
   code: string;
@@ -250,7 +250,7 @@ export function CandidateHome() {
                     </td>
                     <td>
                       {!attempt.finalizing && !attempt.evaluation_error &&
-                      (attempt.stage === "complete" || attempt.stage === "expired")
+                      (attempt.stage === "complete" || attempt.completion_reason === "time_limit")
                         ? format(attempt.score.total) + " / 100"
                         : "—"}
                     </td>
@@ -284,8 +284,7 @@ export function CandidateHome() {
         >
           <p>{selected.description}</p>
           <p>
-            Your {selected.minutes}-minute timer starts when you enter the
-            workspace.
+            Your {selected.minutes}-minute timer starts after the camera and full-screen check.
           </p>
           <ErrorBox error={error} />
           {busy && <DoodleLoading label="Getting your assessment ready…" />}
