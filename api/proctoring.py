@@ -24,6 +24,12 @@ LABELS = {
     "typing_burst": "Unusually fast typing reported",
     "lighting": "Camera image remained too dark or backlit",
     "background": "Sustained movement behind the candidate",
+    "devtools_shortcut": "Developer Tools shortcut attempted",
+    "face_missing": "Face out of the camera frame",
+    "multiple_faces": "More than one face in the camera frame",
+    "head_turned": "Sustained head turn away from the camera",
+    "phone_visible": "Possible phone visible in the camera frame",
+    "material_visible": "Possible book or printed text visible in the camera frame",
 }
 COUNTED = {"window_left", "camera_lost", "text_insert"}
 PAUSE = {"window_left", "camera_lost"}
@@ -40,7 +46,10 @@ class BrowserCheck(BaseModel):
 
 class Incident(BaseModel):
     id: str = Field(pattern=r"^[a-f0-9-]{36}$")
-    kind: Literal["window_left", "camera_lost", "text_insert", "clipboard", "typing_burst", "lighting", "background"]
+    kind: Literal[
+        "window_left", "camera_lost", "text_insert", "clipboard", "typing_burst", "lighting", "background",
+        "devtools_shortcut", "face_missing", "multiple_faces", "head_turned", "phone_visible", "material_visible",
+    ]
     image: str | None = Field(default=None, max_length=144000)
     characters: int | None = Field(default=None, ge=1, le=5000)
     milliseconds: int | None = Field(default=None, ge=1, le=60000)
