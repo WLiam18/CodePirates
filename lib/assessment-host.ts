@@ -15,7 +15,7 @@ const bootCommand =
   'git -C "$root" fetch --quiet --depth 1 origin "$PROOFLOOP_RELEASE"; git -C "$root" checkout --quiet --detach FETCH_HEAD; fi; ' +
   'cd "$root"; exec bash "$PROOFLOOP_START_SCRIPT"';
 
-type Host = { baseUrl: string; token?: string; region?: string; expiresAt?: number };
+type Host = { baseUrl: string; token?: string; region?: string; expiresAt?: number; sandbox?: boolean };
 type HostCache = {
   starting?: Promise<Host & { ready: boolean }>;
   cached?: Host;
@@ -109,6 +109,8 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
                 process.env.PROOFLOOP_APP_ORIGIN ||
                 "https://proofloop-assessments.vercel.app",
               PROOFLOOP_CRON_SECRET: process.env.PROOFLOOP_CRON_SECRET || "",
+              PROOFLOOP_SUPABASE_SCHEDULER:
+                process.env.PROOFLOOP_SUPABASE_SCHEDULER || "",
               GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
               GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",
               PROOFLOOP_INITIAL_ADMIN_INVITATION:
@@ -138,6 +140,7 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
   return {
     baseUrl,
     token,
+    sandbox: true,
     region: races ? sandbox.region : undefined,
     expiresAt: sandbox.expiresAt?.getTime(),
     ready:
@@ -176,7 +179,7 @@ function openHost(
 
 async function assessmentHost(races = false): Promise<Host> {
   if (process.env.ASSESSMENT_API_URL) {
-    return { baseUrl: process.env.ASSESSMENT_API_URL };
+    return { baseUrl: process.env.ASSESSMENT_API_URL, token: process.env.PROOFLOOP_PROXY_TOKEN };
   }
 
   if (process.env.PROOFLOOP_VERCEL_SANDBOX !== "1") {
@@ -240,11 +243,11 @@ export async function assessmentFetch(
     } catch (error) {
       if (init.signal?.aborted) throw error;
       clearAssessmentHost(host);
-      if (host.token && retryRead && attempt === 0) continue;
+      if (host.sandbox && retryRead && attempt === 0) continue;
       throw error;
     }
     if (
-      !host.token ||
+      !host.sandbox ||
       response.headers.has("x-proofloop-api") ||
       ![410, 502, 503, 504].includes(response.status)
     ) {

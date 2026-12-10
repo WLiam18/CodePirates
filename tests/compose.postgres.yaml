@@ -1,0 +1,19 @@
+services:
+  api:
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: proofloop
+      POSTGRES_USER: smoke_admin
+      POSTGRES_PASSWORD: smoke-admin-only
+    volumes:
+      - ./tests/portable-postgres.sql:/docker-entrypoint-initdb.d/10-proofloop.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "proofloop", "-d", "proofloop"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
