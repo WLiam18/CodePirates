@@ -102,6 +102,42 @@
   font-size: 13px;
   margin-bottom: 0;
 }
+.proctor-incident {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #ddd7ef;
+  border-radius: 8px;
+  background: #f1edf9;
+  color: #37275d;
+  font-size: 13px;
+}
+.proctor-incident[data-counted="true"] {
+  border-color: #edc68a;
+  background: #fff3dc;
+  color: #663919;
+}
+.proctor-incident-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.proctor-incident-message > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.proctor-incident-message p {
+  margin: 2px 0 0;
+}
+.proctor-detail p.proctor-last-chance {
+  color: #8a3024;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 10px 0 0;
+}
 .proctor-strip .proctor-checks {
   margin: 6px 0;
 }

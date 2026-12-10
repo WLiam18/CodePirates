@@ -109,6 +109,7 @@ export type ProctorStatus = {
   flag_limit: number;
   reason?: string | null;
   retention_days: number;
+  last_incident?: { id: string; kind: string; label: string; counted: boolean } | null;
 };
 export type Counts = { passed: number; total: number };
 export type Run = {
