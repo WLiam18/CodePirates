@@ -17,6 +17,7 @@ PASS_SECONDS = 40
 IMAGE_RETENTION_DAYS = 30
 ACTIVE_STAGES = ("build", "debug")
 LABELS = {
+    "tab_hidden": "Switched tabs or hid the assessment page",
     "window_left": "Left the full-screen assessment",
     "camera_lost": "Camera stopped providing video",
     "text_insert": "Blocked a paste, drop, or automated text insertion",
@@ -31,8 +32,9 @@ LABELS = {
     "phone_visible": "Possible phone visible in the camera frame",
     "material_visible": "Possible book or printed text visible in the camera frame",
 }
-COUNTED = {"window_left", "camera_lost", "text_insert"}
-PAUSE = {"window_left", "camera_lost"}
+WINDOW_EXITS = {"tab_hidden", "window_left"}
+PAUSE = WINDOW_EXITS | {"camera_lost"}
+COUNTED = PAUSE | {"text_insert"}
 
 
 class BrowserCheck(BaseModel):
@@ -47,7 +49,7 @@ class BrowserCheck(BaseModel):
 class Incident(BaseModel):
     id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     kind: Literal[
-        "window_left", "camera_lost", "text_insert", "clipboard", "typing_burst", "lighting", "background",
+        "tab_hidden", "window_left", "camera_lost", "text_insert", "clipboard", "typing_burst", "lighting", "background",
         "devtools_shortcut", "face_missing", "multiple_faces", "head_turned", "phone_visible", "material_visible",
     ]
     image: str | None = Field(default=None, max_length=144000)
@@ -69,7 +71,8 @@ def status(record):
         return None
     return {"state": state["state"], "exits": state["exits"], "flags": state["flags"],
             "return_limit": RETURN_LIMIT, "flag_limit": FLAG_LIMIT,
-            "reason": state.get("reason"), "retention_days": IMAGE_RETENTION_DAYS}
+            "reason": state.get("reason"), "retention_days": IMAGE_RETENTION_DAYS,
+            "last_incident": state.get("last_incident")}
 
 
 def begin(record, client, now):
@@ -138,10 +141,11 @@ def register(record, incident, now):
     if incident.kind == "typing_burst" and incident.characters and incident.milliseconds:
         details.update(characters=incident.characters, milliseconds=incident.milliseconds)
     events.append(details)
+    state["last_incident"] = {"id": incident.id, "kind": incident.kind, "label": details["type"], "counted": counted}
     state["flags"] += int(counted)
-    state["exits"] += int(incident.kind == "window_left")
+    state["exits"] += int(incident.kind in WINDOW_EXITS)
     if state["exits"] > RETURN_LIMIT or state["flags"] >= FLAG_LIMIT:
-        reason = ("The candidate left the full-screen assessment after using both returns."
+        reason = (f"{details['type']} after using both returns."
                   if state["exits"] > RETURN_LIMIT else "The candidate reached the integrity flag limit.")
         state.update(state="disqualified", reason=reason)
         record.update(stage="disqualified", ended_at=now, completion_reason="integrity_limit", operation=None)

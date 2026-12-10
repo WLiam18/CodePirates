@@ -134,6 +134,32 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(result["proctor"]["exits"], 2)
         self.assertIn("flag limit", result["proctor"]["reason"])
 
+    def test_hidden_tabs_share_window_return_limit_and_expose_flag_receipts(self):
+        key, path, headers, browser = self.proctored_attempt()
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+        auth = {**headers, "X-ProofLoop-Proctor": started["pass"]}
+        for exits, kind in enumerate(("tab_hidden", "window_left", "tab_hidden"), 1):
+            incident = {"id": str(uuid.uuid4()), "kind": kind}
+            result = self.client.post(path + "/proctor/incident", json=incident, headers=auth).json()["session"]
+            status = result["proctor"]
+            self.assertEqual((status["exits"], status["flags"]), (exits, exits))
+            self.assertEqual(status["last_incident"], {
+                **incident, "label": proctoring.LABELS[kind], "counted": True,
+            })
+            self.assertEqual(self.client.post(path + "/proctor/incident", json=incident, headers=auth)
+                             .json()["session"]["proctor"], status)
+            self.assertEqual(status["state"], "paused" if exits < 3 else "disqualified")
+            if exits < 3:
+                self.assertEqual(self.client.post(path + "/run", headers=auth).status_code, 423)
+                resumed = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
+                self.assertEqual(resumed["session"]["proctor"]["last_incident"], status["last_incident"])
+                auth["X-ProofLoop-Proctor"] = resumed["pass"]
+        self.assertEqual(result["stage"], "disqualified")
+        self.assertEqual(self.client.post(path + "/run", headers=auth).status_code, 409)
+        review = self.client.get("/v1/evaluation/" + key, headers={"X-Workspace-Key": "local-integration-test"}).json()
+        self.assertEqual([event["incident_kind"] for event in review["events"] if event.get("counted")],
+                         ["tab_hidden", "window_left", "tab_hidden"])
+
     def test_camera_and_developer_tools_signals_are_review_only(self):
         key, path, headers, browser = self.proctored_attempt()
         started = self.client.post(path + "/proctor/ready", headers=headers, json=browser).json()
@@ -144,6 +170,7 @@ class AssessmentTests(unittest.TestCase):
             response = self.client.post(path + "/proctor/incident", headers=auth, json=incident)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["session"]["proctor"]["flags"], 0)
+            self.assertFalse(response.json()["session"]["proctor"]["last_incident"]["counted"])
         review = self.client.get("/v1/evaluation/" + key, headers={"X-Workspace-Key": "local-integration-test"}).json()
         flagged = {row["incident_kind"]: row for row in review["events"] if "incident_kind" in row}
         self.assertEqual(set(flagged), set(kinds))

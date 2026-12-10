@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Check, Expand, ShieldCheck } from "lucide-react";
+import { Camera, Check, CircleAlert, Expand, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request, RequestError, type ProctorStatus, type Session } from "./types";
 import { ErrorBox } from "./ui";
@@ -8,12 +8,32 @@ import { isDeveloperToolsShortcut, type SceneSignal } from "../lib/proctor-signa
 import { useProctorVision } from "./assessment-proctor-vision";
 import "./assessment-proctor.css";
 
-type Signal = SceneSignal | "window_left" | "camera_lost" | "text_insert" | "clipboard" | "typing_burst" | "lighting" | "background" | "devtools_shortcut";
+type Signal = SceneSignal | "tab_hidden" | "window_left" | "camera_lost" | "text_insert" | "clipboard" | "typing_burst" | "lighting" | "background" | "devtools_shortcut";
 type Incident = { id: string; kind: Signal; image?: string; characters?: number; milliseconds?: number };
 type Pending = { incident: Incident; pass: string };
 type Checks = { camera: boolean; bright: boolean; steady: boolean };
 
-const pausedBy = (kind: Signal) => kind === "window_left" || kind === "camera_lost";
+const pauseNotices: Partial<Record<Signal, string>> = {
+  tab_hidden: "The assessment tab was hidden. Keep it visible and re-enter full screen to continue.",
+  window_left: "The assessment window was left. Re-enter full screen to continue.",
+  camera_lost: "Your camera video stopped. Reconnect your camera to continue.",
+};
+const incidentGuidance: Record<string, string> = {
+  tab_hidden: "Keep this tab visible until you finish.",
+  window_left: "Keep this window focused and in full screen.",
+  camera_lost: "Keep your camera connected and turned on.",
+  text_insert: "Type your prompt directly in the assessment.",
+  clipboard: "Keep assessment content in this window.",
+  typing_burst: "Use your keyboard to type prompts directly.",
+  lighting: "Face a light and avoid a bright window behind you.",
+  background: "Choose a spot with a steady background.",
+  devtools_shortcut: "Use the workspace controls during the assessment.",
+  face_missing: "Move back into the camera guide.",
+  multiple_faces: "Keep one person in the camera frame.",
+  head_turned: "Face the assessment screen.",
+  phone_visible: "Move your phone out of the camera frame.",
+  material_visible: "Clear books and printed materials from the camera frame.",
+};
 const emptyChecks = { camera: false, bright: false, steady: true };
 type BrowserCheck = {
   client: string;
@@ -177,7 +197,7 @@ export function useAssessmentProctor({
   const send = useCallback(async (item: Pending, keepalive = false) => {
     const result = await request<{ session: Session }>(sid + "/proctor/incident", {
       method: "POST", access, data: item.incident, proctor: item.pass, keepalive,
-      signal: keepalive ? undefined : AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(12_000),
     });
     receive.current(result.session);
   }, [access, sid]);
@@ -197,31 +217,31 @@ export function useAssessmentProctor({
     } catch { /* An unavailable browser store must not stop recovery. */ }
   }, [proofKey, readPending]);
 
-  const flag = useCallback((kind: Signal, details?: Pick<Incident, "characters" | "milliseconds" | "image">, leaving = false) => {
+  const flag = useCallback((kind: Signal, details?: Pick<Incident, "characters" | "milliseconds" | "image">, keepalive = false) => {
     if (!monitoredAttempt || recheck.current || !lastPass.current) return;
     const now = Date.now();
-    const hardPause = pausedBy(kind);
-    if (!hardPause && now - (recentSignals.current[kind] ?? 0) < (kind === "text_insert" ? 5500 : 95000)) return;
+    const pauseNotice = pauseNotices[kind];
+    if (!pauseNotice && now - (recentSignals.current[kind] ?? 0) < (kind === "text_insert" ? 5500 : 95000)) return;
     recentSignals.current[kind] = now;
     const incident: Incident = {
       kind, id: crypto.randomUUID(), ...details,
       image: details?.image || snapshot(video.current) || cachedFrame.current,
     };
     const item = { incident, pass: lastPass.current };
-    if (hardPause) {
+    if (pauseNotice) {
       recheck.current = true;
       pendingImage.current = item;
       setPass("");
-      setNotice(kind === "window_left" ? "The assessment window was left." : "Your camera video stopped.");
+      setNotice(pauseNotice);
       try {
         // Keep the event reference for reconnect. Camera data always stays in memory until the upload.
         sessionStorage.setItem(proofKey, JSON.stringify({ ...item, incident: { ...incident, image: undefined } }));
       } catch { /* The server also detects a new window on resume. */ }
     }
-    const delivery = send(item, leaving).then(() => clearPending(incident.id)).catch(() => {
-      if (hardPause && !leaving) setNotice("The assessment is paused. Reconnect to save the incident and recheck your camera.");
+    const delivery = send(item, keepalive).then(() => clearPending(incident.id)).catch(() => {
+      if (pauseNotice) setNotice("The assessment is paused. Reconnect to save the incident and recheck your camera.");
     });
-    if (hardPause) inFlight.current = delivery;
+    if (pauseNotice) inFlight.current = delivery;
   }, [clearPending, monitoredAttempt, proofKey, send]);
 
   const scene = useProctorVision({
@@ -262,26 +282,34 @@ export function useAssessmentProctor({
       setPass(result.pass || "");
       setNotice("");
       receive.current(result.session);
+      if (document.hidden) flag("tab_hidden", undefined, true);
     } catch (failure) {
       setError(failure instanceof RequestError ? failure.message : "The server check was interrupted. Try again from this tab.");
     } finally {
       transitioning.current = false;
       setPending("");
     }
-  }, [access, browserCheck, checks, clearPending, consent, face, readPending, send, sid]);
+  }, [access, browserCheck, checks, clearPending, consent, face, flag, readPending, send, sid]);
 
   useEffect(() => {
     if (!monitoredAttempt) return;
     let exitTimer: number | undefined;
     function changed() {
       window.clearTimeout(exitTimer);
-      if (!document.hasFocus() || document.hidden || !document.fullscreenElement) {
+      if (!document.hasFocus() || !document.fullscreenElement) {
         exitTimer = window.setTimeout(() => {
-          if (!document.hasFocus() || document.hidden || !document.fullscreenElement) flag("window_left");
+          if (document.hidden) flag("tab_hidden", undefined, true);
+          else if (!document.hasFocus() || !document.fullscreenElement) flag("window_left");
         }, 1200);
       }
     }
-    function leaving() { flag("window_left", undefined, true); }
+    function visibilityChanged() {
+      if (document.hidden) {
+        window.clearTimeout(exitTimer);
+        flag("tab_hidden", undefined, true);
+      } else changed();
+    }
+    function leaving() { flag(document.hidden ? "tab_hidden" : "window_left", undefined, true); }
     function inspectorShortcut(event: KeyboardEvent) {
       if (recheck.current || !lastPass.current || !event.isTrusted || !isDeveloperToolsShortcut(event)) return;
       event.preventDefault();
@@ -289,7 +317,7 @@ export function useAssessmentProctor({
       if (!event.repeat) flag("devtools_shortcut");
     }
     document.addEventListener("fullscreenchange", changed);
-    document.addEventListener("visibilitychange", changed);
+    document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("pagehide", leaving);
     window.addEventListener("blur", changed);
     window.addEventListener("focus", changed);
@@ -297,7 +325,7 @@ export function useAssessmentProctor({
     return () => {
       window.clearTimeout(exitTimer);
       document.removeEventListener("fullscreenchange", changed);
-      document.removeEventListener("visibilitychange", changed);
+      document.removeEventListener("visibilitychange", visibilityChanged);
       window.removeEventListener("pagehide", leaving);
       window.removeEventListener("blur", changed);
       window.removeEventListener("focus", changed);
@@ -391,9 +419,13 @@ export function AssessmentProctor({
   timedOut: boolean;
   remaining: string;
 }) {
+  const [dismissedIncident, dismissIncident] = useState("");
   const checking = proctor.guarded;
   const returns = Math.max(0, status.return_limit - status.exits);
   const setup = status.state === "setup";
+  const incident = status.last_incident;
+  const showIncident = incident && incident.id !== dismissedIncident;
+  const lastFlag = status.flags === status.flag_limit - 1;
   const faceFeedback = proctor.face === "multiple" ? "Keep one person in view"
     : proctor.face === "adjust" ? "Move closer and center your face"
     : proctor.face === "missing" ? "Face out of frame"
@@ -431,12 +463,31 @@ export function AssessmentProctor({
           )}
         </ul>
         <p className="proctor-counts">{returns} {returns === 1 ? "return" : "returns"} left · {status.flags}/{status.flag_limit} counted flags</p>
+        {showIncident && (
+          <div className="proctor-incident" data-counted={incident.counted}>
+            <div className="proctor-incident-message" role="alert">
+              <CircleAlert size={17} aria-hidden="true" />
+              <div>
+                <strong>{incident.counted ? "Integrity flag recorded" : "Logged for evaluator review"}</strong>
+                <p>{incident.label}. {incidentGuidance[incident.kind]}</p>
+              </div>
+            </div>
+            <button className="icon-btn" type="button" aria-label="Dismiss integrity notice" onClick={() => dismissIncident(incident.id)}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        {(lastFlag || returns === 0) && (
+          <p className="proctor-last-chance" role="alert">
+            {lastFlag ? "The next counted flag will end your attempt." : "Another tab switch or window exit will end your attempt."}
+          </p>
+        )}
         {checking && (
           <>
             {setup && (
               <label className="proctor-consent">
                 <input type="checkbox" checked={proctor.consent} onChange={(event) => proctor.setConsent(event.target.checked)} />
-                <span>I understand that leaving full screen or reaching the flag limit can end my attempt. This browser checks camera framing, visible phones, and reading material. ProofLoop may save still images when an incident occurs. Authorized reviewers can see them for {status.retention_days} days.</span>
+                <span>I understand that switching tabs or leaving the assessment pauses my attempt. I can return {status.return_limit} times. Another exit or reaching {status.flag_limit} counted flags ends the attempt. This browser checks camera framing, visible phones, and reading material. ProofLoop may save still images when an incident occurs. Authorized reviewers can see them for {status.retention_days} days.</span>
               </label>
             )}
             <ErrorBox error={proctor.error} />
