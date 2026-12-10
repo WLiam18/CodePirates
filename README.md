@@ -128,6 +128,8 @@ When available, a camera still is saved with a recorded incident. The camera pre
 
 ### Hosting
 
+ProofLoop ships separate Next.js and FastAPI images. The [portable deployment guide](docs/portable-deployment.md) covers Docker Compose, managed PostgreSQL, isolated Judge0, and an AWS or Azure cutover.
+
 Deploy the Next.js app from the repository root and set `ASSESSMENT_API_URL` to the HTTPS URL of the FastAPI service. Build the API with `Dockerfile.api` on a host with enough memory for the local Laya model. The image preloads Laya and the default Groq model tokenizer. Use managed PostgreSQL via `DATABASE_URL` and inject access keys and the optional shared Groq key through the hosting provider's secret settings.
 
 For a shared deployment, configure a separately isolated Judge0 service using `JUDGE0_URL` and `JUDGE0_TOKEN`. Configure Judge0 to allow synchronous result reads, disable execution networking, and restrict inbound access to the assessment backend. The API sets per-execution resource limits. The Docker CLI fallback is for local development. Hosted deployments should never mount a Docker socket into the assessment API. Use new privately authored hidden cases for real hiring assessments, since the starter catalog is public source code.

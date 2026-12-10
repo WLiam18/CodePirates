@@ -290,7 +290,8 @@ app.include_router(circuit_coach.router)
 async def verify_proxy(request: Request, call_next):
     token = os.getenv("PROOFLOOP_PROXY_TOKEN")
     incoming = request.headers.get("X-ProofLoop-Proxy", "")
-    if token and not hmac.compare_digest(token, incoming):
+    probe = request.method == "GET" and request.url.path == "/healthz"
+    if token and not probe and not hmac.compare_digest(token, incoming):
         return Response(status_code=403)
     response = await call_next(request)
     response.headers["X-ProofLoop-API"] = "1"
@@ -299,6 +300,12 @@ async def verify_proxy(request: Request, call_next):
 CandidateKey = Annotated[str | None, Header(alias="X-Session-Key")]
 AdminKey = Annotated[str | None, Header(alias="X-Workspace-Key")]
 GroqKey = Annotated[str | None, Header(alias="X-Groq-Key")]
+
+@app.get("/healthz", include_in_schema=False)
+def readiness():
+    with store.db() as connection:
+        connection.execute("SELECT 1").fetchone()
+    return {"status": "ok"}
 
 @app.get("/health")
 def health():

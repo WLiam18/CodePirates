@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { isIP } from "node:net";
 import { assessmentFetch, AssessmentStarting } from "./assessment-host";
 import { accountDestination } from "./workspace-routes";
 
@@ -47,9 +48,11 @@ export async function forwardAssessment(
     const authorization = request.headers.get("authorization");
     if (authorization) headers.set("Authorization", authorization);
   }
-  const client = request.headers.get("x-vercel-forwarded-for")?.split(",")[0];
-  if (client && process.env.VERCEL === "1")
-    headers.set("X-ProofLoop-Client", client);
+  const trustedClientHeader = process.env.PROOFLOOP_CLIENT_IP_HEADER;
+  const client = process.env.VERCEL === "1"
+    ? request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
+    : trustedClientHeader && request.headers.get(trustedClientHeader)?.split(",").at(-1)?.trim();
+  if (client && isIP(client)) headers.set("X-ProofLoop-Client", client);
   try {
     const endpoint = (googleCallback ? ["v1", ...path] : path)
       .map(encodeURIComponent)

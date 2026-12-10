@@ -1,0 +1,54 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    init: true
+    ports:
+      - "127.0.0.1:${PROOFLOOP_WEB_PORT:-3000}:3000"
+    environment:
+      ASSESSMENT_API_URL: http://api:8765
+      PROOFLOOP_PROXY_TOKEN: ${PROOFLOOP_PROXY_TOKEN:?Set a shared proxy token}
+      PROOFLOOP_CLIENT_IP_HEADER: ${PROOFLOOP_CLIENT_IP_HEADER:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    init: true
+    stop_grace_period: 90s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the PostgreSQL connection URL}
+      PROOFLOOP_PROXY_TOKEN: ${PROOFLOOP_PROXY_TOKEN:?Set a shared proxy token}
+      PROOFLOOP_APP_ORIGIN: ${PROOFLOOP_APP_ORIGIN:?Set the public site origin}
+      PROOFLOOP_OPERATOR_ACCOUNT_ID: ${PROOFLOOP_OPERATOR_ACCOUNT_ID:-}
+      PROOFLOOP_INITIAL_ADMIN_INVITATION: ${PROOFLOOP_INITIAL_ADMIN_INVITATION:-}
+      PROOFLOOP_EMAIL_TIMEZONE: ${PROOFLOOP_EMAIL_TIMEZONE:-Asia/Kolkata}
+      PROOFLOOP_CRON_SECRET: ${PROOFLOOP_CRON_SECRET:-}
+      JUDGE0_URL: ${JUDGE0_URL:?Set the URL of a separate isolated Judge0 service}
+      JUDGE0_TOKEN: ${JUDGE0_TOKEN:-}
+      JUDGE0_PY_ID: ${JUDGE0_PY_ID:-71}
+      JUDGE0_JS_ID: ${JUDGE0_JS_ID:-63}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      BREVO_FROM: ${BREVO_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-}
+      RESEND_TEST_RECIPIENT: ${RESEND_TEST_RECIPIENT:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=4).close()"]
+      interval: 15s
+      timeout: 6s
+      start_period: 30s
+      retries: 5

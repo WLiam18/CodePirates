@@ -1,4 +1,5 @@
 const nextConfig = {
+  ...(process.env.PROOFLOOP_STANDALONE === "1" ? { output: "standalone" } : {}),
   poweredByHeader: false,
   devIndicators: false,
   experimental: { cpus: 2 },

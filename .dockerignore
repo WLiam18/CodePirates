@@ -3,6 +3,7 @@
 .next
 node_modules
 public/monaco
+public/proctor
 .venv
 .env*
 data
