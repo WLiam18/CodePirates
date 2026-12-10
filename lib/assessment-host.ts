@@ -109,6 +109,8 @@ async function ensureSandbox(release: string, token: string, races: boolean) {
                 process.env.PROOFLOOP_APP_ORIGIN ||
                 "https://proofloop-assessments.vercel.app",
               PROOFLOOP_CRON_SECRET: process.env.PROOFLOOP_CRON_SECRET || "",
+              PROOFLOOP_SUPABASE_SCHEDULER:
+                process.env.PROOFLOOP_SUPABASE_SCHEDULER || "",
               GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
               GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",
               PROOFLOOP_INITIAL_ADMIN_INVITATION:

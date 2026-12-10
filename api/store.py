@@ -105,6 +105,7 @@ def sql(query):
     return query.replace("?", "%s") if DATABASE_URL else query
 
 def initialize():
+    supabase_scheduler = DATABASE_URL and os.getenv("PROOFLOOP_SUPABASE_SCHEDULER") == "1"
     with db() as connection:
         if DATABASE_URL:
             connection.execute("SELECT pg_advisory_xact_lock(368604941)")
@@ -130,6 +131,7 @@ def initialize():
             connection.execute("ALTER TABLE assessment_jobs ENABLE ROW LEVEL SECURITY")
             connection.execute("ALTER TABLE assessment_integrity ENABLE ROW LEVEL SECURITY")
             connection.execute("ALTER TABLE assessment_incident_images ENABLE ROW LEVEL SECURITY")
+        if supabase_scheduler:
             connection.execute("GRANT SELECT (kind, available_at) ON assessment_jobs TO postgres")
             connection.execute("GRANT DELETE, SELECT (expires_at) ON assessment_incident_images TO postgres")
         connection.execute("CREATE TABLE IF NOT EXISTS race_rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)")
@@ -216,7 +218,7 @@ def initialize():
             for table in ("operator_sessions", "client_workspaces", "operator_audit", "training_cohorts",
                           "training_members", "training_rounds", "training_invites", "circuit_settings"):
                 connection.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-        if DATABASE_URL and os.getenv("PROOFLOOP_IMPORT_SQLITE") == "1":
+        if supabase_scheduler:
             connection.execute("GRANT SELECT (status, available_at, claim_until) ON email_outbox TO postgres")
         import_legacy_sqlite(connection)
         if connection.execute("""

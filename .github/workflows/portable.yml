@@ -2,7 +2,7 @@ name: Portable container smoke test
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["Dockerfile.*", ".dockerignore", "compose.yaml", "tests/compose.postgres.yaml", ".github/workflows/portable.yml", "api/**", "app/**", "components/**", "lib/**", "public/**", "scripts/assets.mjs", "requirements*.txt", "package*.json", "next.config.mjs"]
+    paths: ["Dockerfile.*", ".dockerignore", "compose.yaml", "tests/compose.postgres.yaml", "tests/portable-postgres.sql", ".github/workflows/portable.yml", "api/**", "app/**", "components/**", "lib/**", "public/**", "scripts/assets.mjs", "requirements*.txt", "package*.json", "next.config.mjs"]
 permissions:
   contents: read
 jobs:
