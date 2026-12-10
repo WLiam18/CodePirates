@@ -427,7 +427,7 @@ def write_workspace_challenge(workspace_id, record):
         connection.execute(sql("INSERT INTO workspace_challenges (workspace_id, id, data) VALUES (?, ?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET data = excluded.data"),
                            (workspace_id, record["id"], json.dumps(record)))
 
-def save_session(record, notify_completion=False, incident_image=None):
+def save_session(record, notify_completion=False, incident_image=None, notify_phone_review=False):
     revision = record["_revision"]
     payload = {key: value for key, value in record.items() if key != "_revision"}
     with db() as connection:
@@ -438,6 +438,9 @@ def save_session(record, notify_completion=False, incident_image=None):
             if incident_image:
                 connection.execute(sql("""INSERT INTO assessment_incident_images
                     (session_id, id, jpeg, expires_at) VALUES (?, ?, ?, ?)"""), (record["id"], *incident_image))
+            if notify_phone_review:
+                from .notifications import schedule_phone_review
+                schedule_phone_review(connection, record)
             if notify_completion:
                 from .notifications import assessment_finished
                 assessment_finished(connection, record)

@@ -147,6 +147,7 @@ export type Summary = {
   ended_at?: number | null;
   completion_reason?: "time_limit" | "submitted" | "not_started" | "integrity_limit" | null;
   proctor?: ProctorStatus;
+  phone_review?: boolean;
   finalizing?: boolean;
   evaluation_error?: string | null;
   report?: {

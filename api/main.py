@@ -73,6 +73,8 @@ def summary(record, evaluator=True):
     if evaluator:
         usage = grading.token_metrics(record)
         result.update(saved=usage["estimated_saved"], token_metrics=usage)
+        if any(item.get("incident_kind") == "phone_visible" for item in record["events"]):
+            result["phone_review"] = True
         if "report" in record:
             result["report"] = record["report"]
     return result
@@ -478,7 +480,8 @@ def proctor_incident(key: str, payload: proctoring.Incident, request: Request, a
         if not evidence:
             return {"session": view(record)}
         if store.save_session(record, notify_completion=record["stage"] == "disqualified",
-                              incident_image=evidence if isinstance(evidence, tuple) else None):
+                              incident_image=evidence if isinstance(evidence, tuple) else None,
+                              notify_phone_review=payload.kind == "phone_visible"):
             return {"session": view(record)}
     raise HTTPException(409, "The incident could not be saved. Try again.")
 

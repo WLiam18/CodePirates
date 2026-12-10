@@ -311,6 +311,7 @@ export function Evaluate({
               <h2>{detail.stage === "disqualified" ? "Assessment disqualified" : "Assessment integrity"}</h2>
               {detail.proctor.reason && <p>{detail.proctor.reason}</p>}
               <p>{detail.proctor.exits} exits (tab switches or window exits) · {detail.proctor.flags}/{detail.proctor.flag_limit} counted flags</p>
+              {detail.phone_review && <p><Pill tone="amber">Phone review</Pill> A camera check reported a possible phone.</p>}
               <p>Review browser-reported incidents and any available camera stills in the timeline below.</p>
             </section>
           )}
@@ -588,6 +589,7 @@ export function Evaluate({
                             {r.candidate}
                           </button>
                           {r.synthetic && <Pill>Synthetic</Pill>}
+                          {r.phone_review && <Pill tone="amber">Phone review</Pill>}
                           <small>{r.challenge.title}</small>
                           {r.report?.round_name && <small>{r.report.round_name}</small>}
                         </td>

@@ -122,6 +122,8 @@ The API issues a short-lived pass for assessment actions. Hiding the assessment 
 
 The camera preview checks for a face out of frame, multiple faces, sustained head turns, visible phones and books, and readable print in sampled frames. MediaPipe and Tesseract run in the browser using same-origin model files. Extracted text stays on the device. These signals and intercepted Developer Tools shortcuts appear as review-only timeline entries. A browser can handle Developer Tools commands itself before the page receives them. Browser-managed lockdown requires a separate managed exam environment.
 
+A recorded phone incident adds a **Phone review** badge to the scorecard. With email delivery enabled, workspace assignments send one review alert per attempt to each workspace evaluator. Workspace admins receive the alert when the workspace has no evaluator. The email links to sign-in protected scorecards and camera evidence stays in ProofLoop.
+
 When available, a camera still is saved with a recorded incident. The camera preview and image checks run on the candidate's device, and ProofLoop stores no audio or continuous recording. Workspace-authorized evaluators can open the incident still in the scorecard for 30 days. The API removes expired images, and the Supabase scheduler runs a daily purge when the assessment host sleeps.
 
 ### Hosting
