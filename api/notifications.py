@@ -85,6 +85,28 @@ def schedule_summary(connection, workspace_id, drive_id, drive_name, due, cohort
         enqueue(connection, "evaluator_summary", drive_id, email, data, due=due)
 
 
+def schedule_phone_review(connection, record):
+    if record.get("synthetic") or mail_mode() == "disabled":
+        return
+    scope = connection.execute(store.sql("""
+        SELECT s.workspace_id, s.drive_id FROM session_workspaces s
+        LEFT JOIN demo_workspaces demo ON demo.id = s.workspace_id
+        WHERE s.session_id = ? AND s.drive_id <> '' AND demo.id IS NULL
+    """), (record["id"],)).fetchone()
+    if not scope:
+        return
+    workspace_id, drive_id = scope
+    members = connection.execute(store.sql("""
+        SELECT u.email, g.role FROM users u
+        JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
+        WHERE u.workspace_id = ? AND g.role IN ('admin', 'evaluator')
+    """), (workspace_id,)).fetchall()
+    recipients = [email for email, role in members if role == "evaluator"] or [email for email, _ in members]
+    data = {"workspace_id": workspace_id, "drive_id": drive_id}
+    for email in recipients:
+        enqueue(connection, "phone_review", record["id"], email, data)
+
+
 def assessment_finished(connection, record):
     if record.get("synthetic") or mail_mode() == "disabled":
         return
@@ -196,6 +218,12 @@ def message(kind, data):
         if counts.get("disqualified"):
             details.append(("Disqualified", str(counts["disqualified"])))
         link, action = origin + "/workspace", "Review scorecards"
+    elif kind == "phone_review":
+        subject, tag, title = "Assessment incident needs review", "Evaluator update", "Possible phone detected"
+        intro = ("A camera check detected a possible phone during a proctored assessment. Open the scorecards "
+                 "and look for the Phone review badge to see the incident and any available camera still.")
+        link = origin + "/workspace?view=scorecards&drive=" + quote(data["drive_id"], safe="")
+        action = "Review assessment scorecards"
     else:
         raise ValueError("Unknown email template.")
     return subject, tag, title, intro, details, link, action, attachment
@@ -210,6 +238,7 @@ EMAIL_VISUALS = {
     "training_reminder": ("notebook", "#f4edd9"),
     "candidate_complete": ("finish", "#eef3df"),
     "evaluator_summary": ("checklist", "#eef3df"),
+    "phone_review": ("security", "#f0ecfa"),
 }
 
 
@@ -285,13 +314,16 @@ ProofLoop · AI-assisted coding assessments
     return {"subject": subject, "html": body, "text": text, **({"attachments": [attachment]} if attachment else {})}
 
 
+def can_review(connection, workspace_id, email):
+    return connection.execute(store.sql("""
+        SELECT 1 FROM users u JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
+        WHERE u.workspace_id = ? AND u.email = ? AND g.role IN ('admin', 'evaluator')
+    """), (workspace_id, email)).fetchone() is not None
+
+
 def summary_payload(job, data):
     with store.db() as connection:
-        member = connection.execute(store.sql("""
-            SELECT 1 FROM users u JOIN staff_grants g ON g.user_id = u.id AND g.workspace_id = u.workspace_id
-            WHERE u.workspace_id = ? AND u.email = ?
-        """), (data["workspace_id"], job["recipient"])).fetchone()
-        if not member:
+        if not can_review(connection, data["workspace_id"], job["recipient"]):
             return None
         rows = connection.execute(store.sql("""
             SELECT s.data FROM drive_invites i LEFT JOIN sessions s ON i.session_id = s.id
@@ -393,6 +425,12 @@ def drain(limit=24):
                         continue
                     if data is False:
                         settle(job, "pending", retry=60)
+                        continue
+                elif job["kind"] == "phone_review":
+                    with store.db() as connection:
+                        allowed = can_review(connection, data["workspace_id"], job["recipient"])
+                    if not allowed:
+                        settle(job, "skipped")
                         continue
                 elif job["kind"] == "training_reminder" and not training_reminder_due(data["code"]):
                     settle(job, "skipped")

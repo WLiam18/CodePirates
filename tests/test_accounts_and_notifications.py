@@ -5,6 +5,7 @@ import secrets
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
@@ -245,6 +246,53 @@ class IdentityAndMailTests(unittest.TestCase):
             self.assertEqual(json.loads(delivered[0].content)["to"], [self.owner_email])
             self.assertEqual(len(delivered[0].headers["idempotency-key"]), len("proofloop/") + 64)
             self.assertEqual(self.jobs()[0][4], "sent")
+
+    def test_phone_incident_alert_is_scoped_deduplicated_and_rechecks_staff(self):
+        owner, evaluator, revoked, candidate, outsider = [self.client() for _ in range(5)]
+        self.register_admin(owner, self.owner_email)
+        self.register_admin(outsider, "other-workspace@example.test")
+        reviewer_email = "reviewer@example.test"
+        revoked_email = "revoked-reviewer@example.test"
+        for staff_browser, email in ((evaluator, reviewer_email), (revoked, revoked_email)):
+            token = owner.post("/v1/team/invitations", json={"email": email}).json()["token"]
+            member = self.signup(staff_browser, email, token)
+        invitation = owner.post("/v1/assessments", json={
+            "name": "Private candidate name", "email": "candidate@example.test", "challenge_id": "retry-scheduler",
+        }).json()
+        roster = owner.get("/v1/drives/" + invitation["id"]).json()["roster"]
+        with patch.dict(os.environ, {"PROOFLOOP_PROCTORING": "1"}):
+            attempt = candidate.post("/v1/check-in/begin", json={"code": roster[0]["code"]}).json()
+        key = attempt["session"]["id"]
+        path = "/v1/sessions/" + key + "/proctor"
+        access = {"X-Session-Key": attempt["access"]}
+        ready = candidate.post(path + "/ready", headers=access, json={
+            "client": str(uuid.uuid4()), "consent": True, "camera": True,
+            "fullscreen": True, "visible": True, "lighting_ok": True,
+        }).json()
+        access["X-ProofLoop-Proctor"] = ready["pass"]
+        payload = {"id": str(uuid.uuid4()), "kind": "phone_visible"}
+        for _ in range(2):
+            result = candidate.post(path + "/incident", headers=access, json=payload)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["session"]["proctor"]["flags"], 0)
+        alerts = [row for row in self.jobs() if row[0] == "phone_review"]
+        self.assertCountEqual([row[1] for row in alerts], [reviewer_email, revoked_email])
+        self.assertEqual(set(alerts[0][2]), {"workspace_id", "drive_id"})
+        self.assertTrue(evaluator.get("/v1/evaluation/" + key).json()["phone_review"])
+        self.assertEqual(outsider.get("/v1/evaluation/" + key).status_code, 404)
+        self.assertEqual(owner.delete("/v1/team/members/" + member["id"]).status_code, 204)
+
+        delivered = []
+        live_client = httpx.Client
+        transport = httpx.MockTransport(lambda req: delivered.append(json.loads(req.content)) or
+                                        httpx.Response(200, json={"id": "synthetic-delivery"}))
+        with patch.object(notifications.httpx, "Client", side_effect=lambda **kwargs: live_client(transport=transport, **kwargs)):
+            notifications.drain()
+        messages = [mail for mail in delivered if mail["subject"] == "Assessment incident needs review"]
+        self.assertEqual([mail["to"] for mail in messages], [[reviewer_email]])
+        self.assertIn("/workspace?view=scorecards&drive=" + invitation["id"], messages[0]["text"])
+        self.assertNotIn("Private candidate name", messages[0]["html"])
+        self.assertNotIn("attachments", messages[0])
 
     def test_evaluator_invitation_delivery_requires_active_issuer(self):
         owner = self.client()
