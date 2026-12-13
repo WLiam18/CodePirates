@@ -7,7 +7,7 @@ import time
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 
 from . import accounts, intelligence, store
 
@@ -87,11 +87,13 @@ def verify(model, key):
 
 
 @router.put("/models")
-def configure(request: Request, payload: dict):
+def configure(request: Request, payload: object = Body(default=None)):
     workspace = admin(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "Provide model settings.")
     accounts.limit(request, "model-settings", 12, 60, subject=workspace)
     with store.db() as connection:
-        current, encrypted, suffix, revision, _ = read(connection, workspace)
+        _, encrypted, suffix, revision, _ = read(connection, workspace)
     model = payload.get("model")
     key = payload.get("key", "")
     action = payload.get("action")

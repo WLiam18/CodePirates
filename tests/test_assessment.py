@@ -508,12 +508,16 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(reviewer["token_metrics"]["cache_hits"], 10)
         edited = client.put("/v1/evaluation/" + complete["id"] + "/rubric/contract", headers=auth,
                             json={"level": 1, "reason": "The evaluator observed partial evidence."}).json()
-        self.assertEqual(edited["score"]["total"], 65)
+        # The initial prompt names negative delays without specifying a concrete example result.
+        self.assertEqual({r["id"]: r["points"] for r in complete["score"]["rubric"]},
+                         dict(contract=0, constraints=0, examples=5, verification=0, evidence=5, focus=5))
+        self.assertEqual(complete["score"]["total"], 65)
+        self.assertEqual(edited["score"]["total"], 70)
         self.assertEqual(edited["score"]["rubric"][0]["original"]["points"], 0)
         response = client.get("/v1/evaluation/export.xlsx", headers=auth)
         workbook = load_workbook(io.BytesIO(response.content))
         self.assertEqual(workbook.sheetnames, ["Scorecards", "Token analytics", "Rubric evidence"])
-        self.assertEqual(workbook["Scorecards"]["H2"].value, 65)
+        self.assertEqual(workbook["Scorecards"]["H2"].value, 70)
         self.assertEqual(workbook["Token analytics"]["K4"].value, "debug")
         self.assertEqual(workbook["Rubric evidence"]["N6"].value, "Due now")
 
