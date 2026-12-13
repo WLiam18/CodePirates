@@ -162,3 +162,15 @@ their own Groq credential in Provider settings.
 - The API workers grade queued submissions and submit the latest applied revision when a session reaches its server deadline. They keep deadlines and retry leases in the database. For the optional Supabase wake-up scheduler, set `PROOFLOOP_SUPABASE_SCHEDULER=1` in the API or Vercel host, and put the matching `PROOFLOOP_CRON_SECRET` and canonical origin in Vault. After the API initializes its tables, run [the scheduler SQL](scripts/supabase-notifications.sql) to wake a sleeping host when an assessment or email job is due. Keep the job and outbox tables in the private `proofloop` schema.
 - Applied code, test results, and AI responses are saved server-side. The browser keeps unsent prompt drafts for the current attempt. A disconnect leaves the deadline running and evaluation uses the last applied revision. Evaluators can inspect and retry failed deadline evaluations. Browser-reported paste, tab, and connection events are review signals.
 - For the hosted Sandbox cutover, set `DATABASE_URL` to the private DB role's pooler connection string and `PROOFLOOP_IMPORT_SQLITE=1`. Startup copies the persisted SQLite rows and writes the import marker in one PostgreSQL transaction. Preserve `DATABASE_URL` across releases after cutover. For a new install, leave `PROOFLOOP_IMPORT_SQLITE` unset.
+
+### Running larger assessment events
+
+The default API uses a bounded grading pool. PostgreSQL stores the pending revision, retry lease and deadline. A worker can reclaim a submission after an interrupted lease. To isolate grading on the portable deployment, start the API with the grading profile together:
+
+```sh
+PROOFLOOP_ASSESSMENT_WORKER=external docker compose --profile grading up -d --build --scale grader=2
+```
+
+Keep at least one grader running in external mode. Monitor the age and count of due rows in `assessment_jobs` and alert on worker exits. Keep the same environment and profile on subsequent deployments. The default embedded mode can also run alongside extra graders. Each replica needs separate memory for Laya and a PostgreSQL connection pool. Each defaults to four concurrent grades and three simultaneous case executions. Set `PROOFLOOP_GRADERS` and `PROOFLOOP_CASE_SLOTS` only after confirming runner and database capacity. Public test runs also use the API's case slots. Requests for the local model that cannot obtain a slot use the rubric fallback and require review.
+
+For 100 candidates, rehearse with the actual AI and isolated runner quotas, including a cold start, a synchronized submission and an unattended deadline. A successful Retry Scheduler build and repair can require 2,000 isolated case runs across 100 seats before public runs and retries. Reserve email quota for invitations, receipts, summaries and reviewer notifications. Phone notices are grouped by drive and reviewer in five-minute intervals. Every accepted incident remains on the attempt. A setup-only device transfer requires an organizer to verify identity and securely share the replacement QR. The transfer invalidates the old code and browser, preserves the attempt and never extends the event deadline.
