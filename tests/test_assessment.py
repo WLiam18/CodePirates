@@ -342,7 +342,7 @@ class AssessmentTests(unittest.TestCase):
             waiting = self.client.post(self.sid + "/submit", headers=self.headers, json=draft).json()
         self.assertTrue(waiting["busy"])
         self.assertEqual(waiting["code"], code)
-        self.assertEqual(waiting["submission"], {"id": draft["request_id"], "state": "working"})
+        self.assertEqual(waiting["submission"], {"id": draft["request_id"], "state": "working", "waiting": True})
 
         saved = store.get("sessions", key)
         saved["operation"].update(worker="former-worker", until=time.time() - 1, attempts=1)

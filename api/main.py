@@ -106,7 +106,7 @@ def view(record, evaluator=False):
                             "usage": {key: turn["usage"][key] for key in ("input", "output")}} for turn in record["turns"]]
         if record["stage"] == "setup" or record.get("completion_reason") == "not_started":
             result.update(code="", adapter="", revisions=[], challenge={**result["challenge"], "description": "", "cases": []})
-        result["events"] = [{key: value for key, value in item.items() if key not in ("has_image", "has_clip", "characters", "milliseconds", "reviews")}
+        result["events"] = [{key: value for key, value in item.items() if key not in ("has_image", "has_clip", "characters", "milliseconds", "reviews", "organizer_id") and not (key == "reason" and "organizer_id" in item)}
                             for item in result["events"]]
     return result
 
