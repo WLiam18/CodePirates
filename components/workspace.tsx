@@ -776,7 +776,9 @@ export function Workspace({
               ? session.completion_reason === "time_limit" ? "Submitted at the time limit" : "Time is up"
               : "Assessment submitted"}
           </h2>
-          {session.evaluation_error ? (
+          {session.decision?.action === "reject" ? <p>Attempt rejected. Contact your organizer with questions.</p> :
+            session.decision?.action === "retest" ? <p>Retest issued. Use your new invitation to begin.</p> :
+            session.evaluation_error ? (
             <p role="status">{session.evaluation_error}</p>
           ) : (
             <p>{session.review_required ? "Provisional score · review pending" : "Final score"} <strong>{format(session.score.total)} / 100</strong></p>
