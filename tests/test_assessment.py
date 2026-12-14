@@ -381,15 +381,24 @@ class AssessmentTests(unittest.TestCase):
         self.assertIsNone(reviewed["evaluation_error"])
         self.assertEqual(reviewed["checkpoints"]["build"], applied["revisions"][-1]["id"])
 
+    def test_practice_ignores_integrity_receipts(self):
+        response = self.client.post(self.sid + "/integrity", headers=self.headers, json={"type": "Tab switched"})
+        self.assertEqual(response.status_code, 204)
+        current = self.client.get(self.sid, headers=self.headers).json()
+        self.assertNotIn("Tab switched", {item["type"] for item in current["events"]})
+
     def test_integrity_receipts_are_idempotent_during_grading(self):
-        key = self.sid.rsplit("/", 1)[-1]
+        key, path, headers, browser = self.proctored_attempt()
+        started = self.client.post(path + "/proctor/ready", headers=headers, json=browser)
+        self.assertEqual(started.status_code, 200)
+        headers["X-ProofLoop-Proctor"] = started.json()["pass"]
         record = store.get("sessions", key)
         record["operation"] = {"id": "running", "kind": "run", "until": time.time() + 30}
         store.save_session(record)
         event = {"type": "Tab switched", "id": str(uuid.uuid4()), "observed_at": time.time()}
         for _ in range(2):
-            self.assertEqual(self.client.post(self.sid + "/integrity", headers=self.headers, json=event).status_code, 204)
-        current = self.client.get(self.sid, headers=self.headers).json()
+            self.assertEqual(self.client.post(path + "/integrity", headers=headers, json=event).status_code, 204)
+        current = self.client.get(path, headers=headers).json()
         self.assertEqual(len([row for row in current["events"] if row["type"] == "Tab switched"]), 1)
         self.assertEqual(current["session_revision"], record["_revision"])
 
