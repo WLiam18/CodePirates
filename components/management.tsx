@@ -203,7 +203,7 @@ export function Evaluate({
         if (!controller.signal.aborted) { setRecords(next); setStale(false); }
       } catch (failure) {
         if (controller.signal.aborted) return;
-        if (failure instanceof RequestError && [401,403].includes(failure.status)) {
+        if (failure instanceof RequestError && (failure.status === 401 || failure.status === 403)) {
           setRecords([]);
           setDetail(undefined);
           setAdjustment(undefined);

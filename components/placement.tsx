@@ -137,7 +137,7 @@ export function AssessmentInvitations({
         if (!controller.signal.aborted) { setItems(results); setError(""); }
       } catch (failure) {
         if (controller.signal.aborted) return;
-        if (failure instanceof RequestError && [401,403].includes(failure.status)) {
+        if (failure instanceof RequestError && (failure.status === 401 || failure.status === 403)) {
           setItems(undefined);
           setInvite(undefined);
           location.reload();
