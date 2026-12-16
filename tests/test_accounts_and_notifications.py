@@ -618,6 +618,7 @@ class IdentityAndMailTests(unittest.TestCase):
         self.assertEqual(len(tokens), 3)
         # A resend leaves the first email working.
         confirmed = self.client()
+        self.assertEqual(confirmed.post("/v1/account/verify", json={"token": data["token"]}).status_code, 422)
         self.assertEqual(confirmed.post("/v1/account/verify", json={"token": data["token"], "password": "A fresh password from the owner"}).json(),
                          {"verified": True, "invitation_accepted": None})
         self.assertTrue(confirmed.get("/v1/account").json()["email_verified"])
@@ -628,6 +629,7 @@ class IdentityAndMailTests(unittest.TestCase):
             "email": "learner@example.test", "password": "A fresh password from the owner"}).status_code, 200)
         for token in tokens:
             self.assertEqual(learner.post("/v1/account/verify", json={"token": token, "password": self.password}).status_code, 400)
+        self.assertFalse(learner.post("/v1/account/verify/resend").json()["queued"])
         self.assertEqual(learner.post("/v1/account/verify/resend").status_code, 429)
         self.assertEqual(learner.post("/v1/account/google/start", json={"mode": "link"}).status_code, 200)
 
